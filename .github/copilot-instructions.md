@@ -3,7 +3,7 @@
 You are an expert AI pair programmer. Always generate code following these strict guidelines for "SYNAPSE_WORKSPACE" (Collaborative SaaS Note-taking Platform + IA).
 
 ## Tech Stack & Architecture
-- **Monorepo:** Standard npm/yarn workspaces containing `/backend` and `/frontend`.
+- **Monorepo:** pnpm workspaces containing `/backend`, `/frontend`, and `/mcp`.
 - **Backend:** Node.js, TypeScript, modular feature-based architecture (resolvers separated from services).
 - **Frontend:** Next.js (App Router), TypeScript, TailwindCSS, shadcn/ui.
 - **Database & ORM:** PostgreSQL with `pgvector` extension (Neon in production, local Docker container for development) fully managed via **Prisma ORM** for schema design, migrations, and database queries.
@@ -12,10 +12,10 @@ You are an expert AI pair programmer. Always generate code following these stric
 
 ## Database, Prisma & Migrations Rules
 - **Prisma Schema:** Always define all database entities, relations, enums, and indexes in `/backend/prisma/schema.prisma`.
-- **Database Migrations:** Use Prisma CLI (`npx prisma migrate dev --name <migration_name>`) for all database schema changes and version control. Never write raw, unversioned DDL SQL scripts manually unless configuring raw extensions like `pgvector`.
+- **Database Migrations:** Use Prisma CLI through the root workspace scripts (`pnpm db:migrate:dev --name <migration_name>`) to create and apply development migrations. Use `pnpm db:migrate` to deploy committed migrations. Never write raw, unversioned DDL SQL scripts manually unless configuring raw extensions like `pgvector`.
 - **Vector Extension Support:** Handle the `pgvector` column using Prisma's `Unsupported("vector(1024)")` type (or matching dimensions of the chosen model) to ensure seamless compatibility with `pgvector` operators (`<=>`).
 - **Type Safety & Queries:** Always query the database using the generated `@prisma/client`. Use `$queryRaw` or `$executeRaw` specifically when executing pgvector similarity search queries that require low-level vector operators.
-- **Seeding:** Maintain a `prisma/seed.ts` script configured in `package.json` under `"prisma": { "seed": "ts-node prisma/seed.ts" }` to automatically pre-populate the database with demo workspaces and semantically rich sample notes for testing.
+- **Seeding:** Maintain the seed script at `/backend/prisma/seed.ts`. Its command is configured in `/backend/prisma.config.ts` as `tsx prisma/seed.ts`; invoke it from the repository root with `pnpm db:seed`.
 
 ## AI, Embeddings & Resilience Rules
 - **Primary Model:** Generate embeddings via **OpenRouter API** using a free model (e.g., `nvidia/llama-nemotron-embed-vl-1b-v2:free` or equivalent, using its respective dimensions like 1024).
@@ -31,6 +31,12 @@ You are an expert AI pair programmer. Always generate code following these stric
 - **UX & State Management:** Always handle loading, empty, and error states gracefully. 
 - **Free-Tier Host Awareness:** Since the backend is hosted on a free-tier server (e.g., Render) that spins down after inactivity, implement elegant frontend loading states ("Initializing secure workspace environment...") to handle cold-starts gracefully.
 
+## Testing & Validation
+- **During implementation:** Run the smallest test or check that directly verifies the changed behavior. Do not run broad or core regression suites for unrelated changes or after every edit.
+- **Avoid redundant runs:** Run each relevant check once after a coherent change. Repeat it only if the relevant code, test, or configuration changed afterward, or if the result failed or was ambiguous.
+- **When focused coverage is missing:** Use a small, relevant smoke check when practical; otherwise state what could not be verified. Do not substitute unrelated broad suites.
+- **Before uploading code:** Run the core regression suites once, or rely on repository CI when it will run for the push or pull request. Do not run the same broad suites locally and again through CI without a specific reason. The configured suites are `pnpm test`, `pnpm test:integration`, and `pnpm e2e`.
+
 ## UI, UX & Design Consistency
 - **Design System:** Always use `shadcn/ui` components located in `@/components/ui/` instead of writing raw HTML elements.
 - **Styling:** Rely strictly on Tailwind CSS utility classes and semantic variables (e.g., `bg-background`, `text-foreground`, `bg-primary`, `rounded-md`). Do NOT hardcode hex colors or custom pixel values.
@@ -38,4 +44,5 @@ You are an expert AI pair programmer. Always generate code following these stric
 
 ## Language & Communication
 - **Chat Interaction:** The user may prompt you and chat with you in Spanish. You should reply in Spanish during the chat conversation to keep communication comfortable.
-- **Code Generation:** Regardless of the chat language, **all generated code, variables, functions, database schemas, API types, and inline comments MUST be strictly in English**. No Spanish words in the codebase.
+- **Project Language:** All source-controlled project content that you create or modify MUST be in English. This includes code, identifiers, comments, database schemas, API types, configuration, tests, documentation, architecture descriptions and diagrams, and file and folder names. Do not add Spanish text to project files.
+- **Chat Language:** Regardless of the language used in project files, reply to the user in Spanish when they write in Spanish.
