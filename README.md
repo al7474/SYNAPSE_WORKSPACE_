@@ -61,13 +61,13 @@ SYNAPSE_DEPLOYMENT_ENV=development
 
 These are minimal local settings; the tracked environment templates contain type placeholders such as `string` and `number`, which must not be used as literal values. Add `OPENROUTER_API_KEY` to `backend/.env` to enable live embedding requests. Without a working embedding provider, note editing remains available while indexing is pending. See [deployment configuration](docs/DEPLOYMENT.md#local-setup) for the full environment contract.
 
-Start the database, apply migrations, then run the frontend and backend:
+Start the frontend and backend from the repository root:
 
 ```powershell
-pnpm db:up
-pnpm db:migrate
-pnpm dev
+pnpm run dev
 ```
+
+The command starts PostgreSQL with Docker Compose, waits for it to become healthy, applies pending Prisma migrations, and then starts the frontend and backend in parallel.
 
 Open `http://localhost:3000` and choose **Enter Demo Mode** to create a temporary guest workspace. The backend GraphQL API is available at `http://localhost:4000/graphql`; PostgreSQL listens on port `5434`.
 

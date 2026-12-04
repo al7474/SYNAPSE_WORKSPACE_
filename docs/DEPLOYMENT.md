@@ -29,14 +29,14 @@ NEXT_PUBLIC_GRAPHQL_ENDPOINT=http://localhost:4000/graphql
 SYNAPSE_DEPLOYMENT_ENV=development
 ```
 
-Install dependencies, start the database, apply migrations, and run the app from the repository root:
+Install dependencies and run the app from the repository root:
 
 ```powershell
 pnpm install
-pnpm db:up
-pnpm db:migrate
-pnpm dev
+pnpm run dev
 ```
+
+The development command starts PostgreSQL with Docker Compose, waits for its health check, applies pending Prisma migrations, and then starts the frontend and backend in parallel.
 
 Local development defaults to console email delivery and in-memory rate limiting, so Resend and Upstash credentials are not required. Set `OPENROUTER_API_KEY` in `backend/.env` to enable live embedding requests. Without a working key, note writes still succeed and indexing remains pending.
 

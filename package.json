@@ -6,7 +6,7 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "db:up": "docker compose up -d db",
+    "db:up": "docker compose up -d --wait db",
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f db",
     "db:migrate": "pnpm --filter @synapse/backend db:migrate",
@@ -14,7 +14,7 @@
     "db:migrate:dev": "pnpm --filter @synapse/backend db:migrate:dev",
     "db:reset": "pnpm --filter @synapse/backend db:reset",
     "db:seed": "pnpm --filter @synapse/backend db:seed",
-    "dev": "pnpm -r --parallel --filter @synapse/backend --filter @synapse/frontend dev",
+    "dev": "pnpm db:up && pnpm db:migrate && pnpm -r --parallel --filter @synapse/backend --filter @synapse/frontend dev",
     "dev:backend": "pnpm --filter @synapse/backend dev",
     "dev:frontend": "pnpm --filter @synapse/frontend dev",
     "mcp:build": "pnpm --filter @synapse/mcp build",
