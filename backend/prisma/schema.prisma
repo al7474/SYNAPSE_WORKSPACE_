@@ -13,6 +13,7 @@ model Note {
   id                  BigInt                 @id @default(autoincrement()) @db.BigInt
   title               String                 @db.Text
   content             String                 @db.Text
+  sortOrder           Int                    @default(0) @map("sort_order")
   embedding           Unsupported("vector(1024)")?
   embeddingPending    Boolean                @default(false) @map("embedding_pending")
   createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -31,6 +32,7 @@ model Note {
   @@index([boardId, updatedAt(sort: Desc)], map: "idx_notes_board_updated_at")
   @@index([ownerUserId, updatedAt(sort: Desc)], map: "idx_notes_owner_user_updated_at")
   @@index([ownerGuestSessionId, updatedAt(sort: Desc)], map: "idx_notes_owner_guest_updated_at")
+  @@index([boardId, sortOrder], map: "idx_notes_board_sort_order")
   @@map("notes")
 }
 

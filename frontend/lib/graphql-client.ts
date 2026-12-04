@@ -119,6 +119,7 @@ export function buildNoteSubscriptionUrl(
             boardId
             title
             content
+            sortOrder
             embeddingPending
           }
         }

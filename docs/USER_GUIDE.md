@@ -24,15 +24,18 @@ You will write your notes in an editor heavily inspired by Notion. You can organ
 ### 4. Invisible & Automatic Saving
 As you type, the app automatically saves your progress in the background every two to three seconds. You do not have to look for a save button; you will never lose your information if your tab closes or your connection drops. A subtle indicator on the screen always confirms when your workspace is fully synced and safe in the database.
 
-### 5. The Magic of Intelligent Search
+### 5. Organizing Notes
+Boards group related notes. Drag note cards to arrange them within a board; the order is saved with the board and synchronized for its collaborators. New notes appear at the top. Reordering is available when the full board list is shown.
+
+### 6. The Magic of Intelligent Search
 This is the platform's star feature. Instead of searching for notes using exact words, you can press `Ctrl + K` (or `Cmd + K`) to open the command palette and type natural sentences, just like you would talk to a friend or an AI. 
 
 > **Example:** If you have a note about Docker commands, and you type *"how to package my application using containers"* in the search bar, the app will understand the concept. It will show you that Docker note instantly, even if you never explicitly wrote the word "container" inside it. It searches by the **meaning behind your words**, not just exact text matches.
 
-### 6. Developer-Focused Sharing (Async Collaboration)
+### 7. Developer-Focused Sharing (Async Collaboration)
 Need to share a complex configuration file, a deployment guide, or study notes with your team? Synapse allows you to collaborate without the bloat. 
 * **Public Links:** Instantly generate a secure, read-only public URL for any note to share with external developers.
 * **Shared Workspaces:** Invite team members to your workspace via email to build a shared internal knowledge base, ensuring everyone stays on the same page while keeping your personal workspaces strictly private.
 
-### 7. Interruption-Free & Secure
+### 8. Interruption-Free & Secure
 If the AI service that analyzes your notes gets saturated, fails, or lags due to external connection issues, your writing experience is never interrupted. Your notes will save normally in the database the traditional way, and the system will queue them to be analyzed by the AI as soon as the service is fully restored. This ensures the editor remains lightning-fast and responsive at all times. 

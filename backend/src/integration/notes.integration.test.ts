@@ -91,6 +91,88 @@ test("persists notes and searches migrated pgvector data with a mocked OpenRoute
   }
 });
 
+test("persists board note order and places new notes first", async () => {
+  const ownerId = `ci-order-owner-${process.pid}-${Date.now()}`;
+  const notes = createNotesService(async () => createEmbeddingResponse());
+  const board = await notes.createBoard(ownerId, "CI note ordering board", legacyOwnerMetadata);
+  const listNotes = () => notes.listNotes({
+    ownerId,
+    ownerMetadata: legacyOwnerMetadata,
+    boardId: board.id,
+  });
+
+  try {
+    const first = await notes.createNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      title: "First note",
+      content: "First note content",
+    });
+    const second = await notes.createNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      title: "Second note",
+      content: "Second note content",
+    });
+    const third = await notes.createNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      title: "Third note",
+      content: "Third note content",
+    });
+
+    assert.deepEqual((await listNotes()).map((note) => note.id), [third.id, second.id, first.id]);
+
+    await assert.rejects(
+      notes.reorderNotes({
+        ownerId,
+        ownerMetadata: legacyOwnerMetadata,
+        boardId: board.id,
+        noteIds: [first.id],
+      }),
+      { message: "Note order must include every note on the board" }
+    );
+
+    const reordered = await notes.reorderNotes({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      noteIds: [first.id, third.id, second.id],
+    });
+
+    assert.deepEqual(reordered.map((note) => note.id), [first.id, third.id, second.id]);
+
+    const newest = await notes.createNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      title: "Newest note",
+      content: "Newest note content",
+    });
+
+    assert.deepEqual(
+      (await listNotes()).map((note) => note.id),
+      [newest.id, first.id, third.id, second.id]
+    );
+
+    const persistedOrder = await db.note.findMany({
+      where: { boardId: BigInt(board.id) },
+      orderBy: { sortOrder: "asc" },
+      select: { id: true },
+    });
+
+    assert.deepEqual(
+      persistedOrder.map((note) => String(note.id)),
+      [newest.id, first.id, third.id, second.id]
+    );
+  } finally {
+    await deleteBoard(board.id);
+  }
+});
+
 test("does not overwrite content edited while a pending embedding is generated", async () => {
   const ownerId = `ci-stale-owner-${process.pid}-${Date.now()}`;
   const notes = createNotesService(async () => {

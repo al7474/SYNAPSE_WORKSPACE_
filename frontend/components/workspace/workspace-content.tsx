@@ -20,6 +20,7 @@ type WorkspaceContentProps = {
   isLoading: boolean;
   isBoardsLoading: boolean;
   canEditBoard: boolean;
+  canReorderNotes: boolean;
   isCreating: boolean;
   isNoteEditorOpen: boolean;
   selectedId: string;
@@ -55,6 +56,7 @@ export function WorkspaceContent({
   isLoading,
   isBoardsLoading,
   canEditBoard,
+  canReorderNotes,
   isCreating,
   isNoteEditorOpen,
   selectedId,
@@ -132,6 +134,7 @@ export function WorkspaceContent({
               isLoading={isLoading}
               selectedId=""
               canEditBoard={canEditBoard}
+              canReorderNotes={canReorderNotes}
               isCreating={isCreating}
               onSelectNote={onSelectNote}
               onCreateNote={onCreateNote}

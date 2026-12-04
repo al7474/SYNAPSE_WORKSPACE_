@@ -11,6 +11,7 @@ import type {
   DeletedNoteEvent,
   ListNotesInput,
   Note,
+  ReorderNotesInput,
   SemanticSearchInput,
   SharedBoardAccess,
   UpdateNoteInput,
@@ -31,6 +32,7 @@ type NoteRow = {
   title: string;
   content: string;
   embedding_pending: boolean;
+  sort_order: number;
   created_at: Date;
   updated_at: Date;
   owner_id: string;
@@ -43,6 +45,7 @@ type PrismaNoteRow = Pick<
   | "boardId"
   | "title"
   | "content"
+  | "sortOrder"
   | "embeddingPending"
   | "createdAt"
   | "updatedAt"
@@ -610,6 +613,11 @@ export class NotesService {
     const boardId = this.parseId(input.boardId, "Board");
 
     return this.db.$transaction(async (transaction) => {
+      await transaction.note.updateMany({
+        where: { boardId },
+        data: { sortOrder: { increment: 1 } },
+      });
+
       const row = await transaction.note.create({
         data: {
           ownerId: access.board.ownerId,
@@ -623,6 +631,7 @@ export class NotesService {
           boardId,
           title: input.title,
           content: input.content,
+          sortOrder: 0,
           embeddingPending: embedding.pending,
         },
       });
@@ -701,10 +710,64 @@ export class NotesService {
 
     const rows = await this.db.note.findMany({
       where: { boardId: this.parseId(input.boardId, "Board") },
-      orderBy: { updatedAt: "desc" },
+      orderBy: [{ sortOrder: "asc" }, { updatedAt: "desc" }, { id: "desc" }],
     });
 
     return rows.map((row) => this.toNote(row));
+  }
+
+  async reorderNotes(input: ReorderNotesInput): Promise<Note[]> {
+    await this.requireBoardAccess(
+      input.ownerId,
+      input.userEmail,
+      input.boardId,
+      input.shareToken ?? null,
+      true,
+      input.ownerMetadata
+    );
+
+    const boardId = this.parseId(input.boardId, "Board");
+    const noteIds = input.noteIds.map((noteId) => this.parseId(noteId, "Note"));
+    const orderedIdSet = new Set(noteIds);
+
+    if (orderedIdSet.size !== noteIds.length) {
+      throw new Error("Note order cannot contain duplicate notes");
+    }
+
+    return this.db.$transaction(async (transaction) => {
+      const boardNotes = await transaction.note.findMany({
+        where: { boardId },
+        select: { id: true },
+      });
+
+      if (
+        boardNotes.length !== noteIds.length ||
+        boardNotes.some((note) => !orderedIdSet.has(note.id))
+      ) {
+        throw new Error("Note order must include every note on the board");
+      }
+
+      if (noteIds.length > 0) {
+        const orderedValues = noteIds.map(
+          (noteId, sortOrder) => Prisma.sql`(${noteId}, ${sortOrder})`
+        );
+
+        await transaction.$executeRaw(Prisma.sql`
+          UPDATE "notes" AS note
+          SET "sort_order" = ordered.sort_order
+          FROM (VALUES ${Prisma.join(orderedValues)}) AS ordered(id, sort_order)
+          WHERE note.id = ordered.id
+            AND note.board_id = ${boardId}
+        `);
+      }
+
+      const rows = await transaction.note.findMany({
+        where: { boardId },
+        orderBy: [{ sortOrder: "asc" }, { updatedAt: "desc" }, { id: "desc" }],
+      });
+
+      return rows.map((row) => this.toNote(row));
+    });
   }
 
   async semanticSearch(input: SemanticSearchInput): Promise<Note[]> {
@@ -728,6 +791,7 @@ export class NotesService {
         "title",
         "content",
         "embedding_pending",
+        "sort_order",
         "created_at",
         "updated_at",
         "board_id",
@@ -934,6 +998,7 @@ export class NotesService {
         boardId: String(row.boardId),
         title: row.title,
         content: row.content,
+        sortOrder: row.sortOrder,
         embeddingPending: row.embeddingPending,
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
@@ -947,6 +1012,7 @@ export class NotesService {
       boardId: String(row.board_id),
       title: row.title,
       content: row.content,
+      sortOrder: row.sort_order,
       embeddingPending: row.embedding_pending,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),

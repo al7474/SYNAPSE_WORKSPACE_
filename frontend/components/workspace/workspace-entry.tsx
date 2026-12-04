@@ -201,6 +201,7 @@ export default function WorkspaceEntry({
         isLoading: notes.isLoading,
         isBoardsLoading: boards.isBoardsLoading,
         canEditBoard: boards.canEditBoard,
+        canReorderNotes: notes.canReorderNotes,
         isCreating: notes.isCreating,
         isNoteEditorOpen,
         selectedId: notes.selectedId,

@@ -89,6 +89,68 @@ test("opens the newly created note when the board already has notes", async ({ p
   await expect(noteDescription(page)).not.toContainText("Existing content");
 });
 
+test("reorders a note from its labeled handle and syncs the drop position", async ({ page }) => {
+  await enterDemo(page);
+  const secondClient = await openSecondClient(page);
+
+  try {
+    await createSavedNote(page, "First ordered note", "First note content");
+    await page.getByRole("button", { name: "Close note and return to board" }).click();
+    await createSavedNote(page, "Second ordered note", "Second note content");
+    await page.getByRole("button", { name: "Close note and return to board" }).click();
+
+    const firstClientTitles = page.getByTestId("note-card").locator("h3");
+    const secondClientTitles = secondClient.page.getByTestId("note-card").locator("h3");
+    await expect(firstClientTitles).toHaveText(["Second ordered note", "First ordered note"]);
+    await expect(secondClientTitles).toHaveText(["Second ordered note", "First ordered note"]);
+
+    const sourceCard = page.getByTestId("note-card").filter({
+      has: page.getByRole("heading", { name: "Second ordered note" }),
+    });
+    const targetCard = page.getByTestId("note-card").filter({
+      has: page.getByRole("heading", { name: "First ordered note" }),
+    });
+    const dragHandle = sourceCard.getByRole("button", {
+      name: "Drag Second ordered note to reorder",
+    });
+    const handleBounds = await dragHandle.boundingBox();
+    const targetBounds = await targetCard.boundingBox();
+
+    if (!handleBounds || !targetBounds) {
+      throw new Error("The note drag handle or drop target is not visible");
+    }
+
+    await page.mouse.move(
+      handleBounds.x + handleBounds.width / 2,
+      handleBounds.y + handleBounds.height / 2
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      targetBounds.x + targetBounds.width * 0.9,
+      targetBounds.y + targetBounds.height / 2,
+      { steps: 10 }
+    );
+
+    await expect(page.getByTestId("note-drag-status")).toContainText(
+      /DROP AT POSITION 2 OF 2/i
+    );
+    await expect(page.getByText("Drop here")).toBeVisible();
+    await page.mouse.up();
+
+    await expect(firstClientTitles).toHaveText(["First ordered note", "Second ordered note"]);
+    await expect(secondClientTitles).toHaveText(
+      ["First ordered note", "Second ordered note"],
+      { timeout: 10_000 }
+    );
+  } finally {
+    await secondClient.context.close();
+    await page.getByRole("button", { name: "Delete demo workspace" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete this demo workspace?" });
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByTestId("enter-demo")).toBeVisible();
+  }
+});
+
 test("returns semantically matching notes for a search query", async ({ page }) => {
   await enterDemo(page);
   await createSavedNote(page, "Semantic roadmap", "launch roadmap");

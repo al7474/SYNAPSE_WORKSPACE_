@@ -275,6 +275,10 @@ describe("NotesService board access control", () => {
       { message: READ_ONLY_USER_MESSAGE }
     );
     await assert.rejects(
+      notes.reorderNotes({ ...reader, boardId, noteIds: [note.id] }),
+      { message: READ_ONLY_USER_MESSAGE }
+    );
+    await assert.rejects(
       notes.deleteNote(reader.ownerId, reader.userEmail, boardId, undefined, note.id, reader.ownerMetadata),
       { message: READ_ONLY_USER_MESSAGE }
     );

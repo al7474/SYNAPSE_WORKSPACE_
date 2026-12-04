@@ -7,6 +7,7 @@ export interface Note {
   boardId: string;
   title: string;
   content: string;
+  sortOrder: number;
   embeddingPending: boolean;
   createdAt: string;
   updatedAt: string;
@@ -92,4 +93,8 @@ export interface ListNotesInput {
   ownerMetadata: OwnerMetadata;
   boardId: string;
   shareToken?: string;
+}
+
+export interface ReorderNotesInput extends ListNotesInput {
+  noteIds: string[];
 }

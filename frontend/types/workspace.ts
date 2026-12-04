@@ -9,6 +9,7 @@ export type Note = {
   boardId: string;
   title: string;
   content: string;
+  sortOrder: number;
   embeddingPending: boolean;
   semanticScore?: number | null;
 };

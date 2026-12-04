@@ -134,6 +134,7 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         boardId: ID!
         title: String!
         content: String!
+        sortOrder: Int!
         embeddingPending: Boolean!
         createdAt: String!
         updatedAt: String!
@@ -196,6 +197,7 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         revokeShareLink(boardId: ID!): Boolean!
         createNote(boardId: ID!, shareToken: String, title: String!, content: String!): Note!
         updateNote(boardId: ID!, shareToken: String, id: ID!, title: String, content: String): Note!
+        reorderNotes(boardId: ID!, shareToken: String, noteIds: [ID!]!): [Note!]!
         deleteNote(boardId: ID!, shareToken: String, id: ID!): Boolean!
         reindexPendingEmbeddings(boardId: ID!, shareToken: String, limit: Int): Int!
         createSubscriptionTicket(boardId: ID!, shareToken: String!, event: SubscriptionEvent!): SubscriptionTicket!
@@ -308,7 +310,16 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
             ownerMetadata: ctx.ownerMetadata,
             shareToken: args.shareToken ?? undefined,
           });
-          await pubSub.publish("NOTE_UPDATED", note);
+          const orderedNotes = await ctx.notesService.listNotes({
+            ownerId: sessionId,
+            userEmail: verifiedUserEmail(ctx),
+            ownerMetadata: ctx.ownerMetadata,
+            boardId: args.boardId,
+            shareToken: args.shareToken ?? undefined,
+          });
+          await Promise.all(
+            orderedNotes.map((orderedNote) => pubSub.publish("NOTE_UPDATED", orderedNote))
+          );
           return note;
         },
         updateNote: async (_parent, args, ctx) => {
@@ -322,6 +333,20 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
           });
           await pubSub.publish("NOTE_UPDATED", note);
           return note;
+        },
+        reorderNotes: async (_parent, args, ctx) => {
+          const sessionId = requireSessionId(ctx);
+          const notes = await ctx.notesService.reorderNotes({
+            ownerId: sessionId,
+            userEmail: verifiedUserEmail(ctx),
+            ownerMetadata: ctx.ownerMetadata,
+            boardId: args.boardId,
+            shareToken: args.shareToken ?? undefined,
+            noteIds: args.noteIds,
+          });
+
+          await Promise.all(notes.map((note) => pubSub.publish("NOTE_UPDATED", note)));
+          return notes;
         },
         deleteNote: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);

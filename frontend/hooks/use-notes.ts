@@ -33,6 +33,7 @@ export function useNotes({
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
+  const [isReordering, setIsReordering] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState("");
@@ -40,36 +41,6 @@ export function useNotes({
 
   const autoSearchDebounceRef = useRef<number | null>(null);
   const semanticRequestSeqRef = useRef(0);
-
-  const noteOrderStorageKey = activeBoardId ? `synapse-note-order:${activeBoardId}` : null;
-
-  const applyStoredOrder = useCallback((nextNotes: Note[]): Note[] => {
-    if (!noteOrderStorageKey) {
-      return nextNotes;
-    }
-
-    const storedOrder = window.localStorage.getItem(noteOrderStorageKey);
-    if (!storedOrder) {
-      return nextNotes;
-    }
-
-    try {
-      const orderedIds = JSON.parse(storedOrder) as unknown;
-      if (!Array.isArray(orderedIds) || !orderedIds.every((id): id is string => typeof id === "string")) {
-        return nextNotes;
-      }
-
-      const notesById = new Map(nextNotes.map((note) => [note.id, note]));
-      const orderedNotes = orderedIds
-        .map((id) => notesById.get(id))
-        .filter((note): note is Note => note !== undefined);
-      const orderedIdSet = new Set(orderedNotes.map((note) => note.id));
-
-      return [...orderedNotes, ...nextNotes.filter((note) => !orderedIdSet.has(note.id))];
-    } catch {
-      return nextNotes;
-    }
-  }, [noteOrderStorageKey]);
 
   const selectedNote = useMemo(
     () => notes.find((note) => note.id === selectedId) || null,
@@ -110,6 +81,7 @@ export function useNotes({
             boardId
             title
             content
+            sortOrder
             embeddingPending
             semanticScore
           }
@@ -118,7 +90,7 @@ export function useNotes({
         { boardId: activeBoardId, shareToken: activeShareToken }
       );
 
-      setNotes(applyStoredOrder(data.listNotes));
+      setNotes(data.listNotes);
       setSemanticResults(null);
       setSelectedId((previousSelectedId) => previousSelectedId || data.listNotes[0]?.id || "");
       onStatusChange("Workspace synced");
@@ -127,43 +99,83 @@ export function useNotes({
     } finally {
       setIsLoading(false);
     }
-  }, [activeBoardId, activeShareToken, applyStoredOrder, onStatusChange, sessionId]);
+  }, [activeBoardId, activeShareToken, onStatusChange, sessionId]);
 
   const handleReorderNote = useCallback(
-    ({ noteId, targetNoteId, position }: NoteReorder) => {
-      if (!canEditBoard || noteId === targetNoteId) {
+    async ({ noteId, targetNoteId, position }: NoteReorder) => {
+      if (!canEditBoard || isReordering || noteId === targetNoteId) {
         return;
       }
 
-      setNotes((previousNotes) => {
-        const sourceIndex = previousNotes.findIndex((note) => note.id === noteId);
-        const targetIndex = previousNotes.findIndex((note) => note.id === targetNoteId);
+      const sourceIndex = notes.findIndex((note) => note.id === noteId);
+      const targetIndex = notes.findIndex((note) => note.id === targetNoteId);
 
-        if (sourceIndex === -1 || targetIndex === -1) {
-          return previousNotes;
-        }
+      if (sourceIndex === -1 || targetIndex === -1) {
+        return;
+      }
 
-        const nextNotes = [...previousNotes];
-        const [movedNote] = nextNotes.splice(sourceIndex, 1);
-        const insertionIndex =
-          position === "after"
-            ? sourceIndex < targetIndex
-              ? targetIndex
-              : targetIndex + 1
-            : sourceIndex < targetIndex
-              ? targetIndex - 1
-              : targetIndex;
-        nextNotes.splice(insertionIndex, 0, movedNote);
+      const nextNotes = [...notes];
+      const [movedNote] = nextNotes.splice(sourceIndex, 1);
+      const insertionIndex =
+        position === "after"
+          ? sourceIndex < targetIndex
+            ? targetIndex
+            : targetIndex + 1
+          : sourceIndex < targetIndex
+            ? targetIndex - 1
+            : targetIndex;
+      nextNotes.splice(insertionIndex, 0, movedNote);
 
-        if (noteOrderStorageKey) {
-          window.localStorage.setItem(noteOrderStorageKey, JSON.stringify(nextNotes.map((note) => note.id)));
-        }
+      if (nextNotes.every((note, index) => note.id === notes[index]?.id)) {
+        return;
+      }
 
-        return nextNotes;
-      });
-      onStatusChange("Note order updated");
+      setNotes(nextNotes);
+      setIsReordering(true);
+      onStatusChange("Saving note order...");
+
+      try {
+        const data = await graphQLRequest<{ reorderNotes: Note[] }>(
+          `
+          mutation ReorderNotes($boardId: ID!, $shareToken: String, $noteIds: [ID!]!) {
+            reorderNotes(boardId: $boardId, shareToken: $shareToken, noteIds: $noteIds) {
+              id
+              boardId
+              title
+              content
+              sortOrder
+              embeddingPending
+            }
+          }
+          `,
+          {
+            boardId: activeBoardId,
+            shareToken: activeShareToken,
+            noteIds: nextNotes.map((note) => note.id),
+          }
+        );
+
+        setNotes(data.reorderNotes);
+        onStatusChange("Note order saved");
+      } catch (error) {
+        await loadNotes();
+        const message = error instanceof Error ? error.message : "Unable to save note order";
+        onStatusChange(message);
+        pushToast("error", "Unable to save note order");
+      } finally {
+        setIsReordering(false);
+      }
     },
-    [canEditBoard, noteOrderStorageKey, onStatusChange]
+    [
+      activeBoardId,
+      activeShareToken,
+      canEditBoard,
+      isReordering,
+      loadNotes,
+      notes,
+      onStatusChange,
+      pushToast,
+    ]
   );
 
   useEffect(() => {
@@ -188,14 +200,12 @@ export function useNotes({
 
         setNotes((previousNotes) => {
           const existingIndex = previousNotes.findIndex((item) => item.id === note.id);
+          const nextNotes =
+            existingIndex === -1
+              ? [...previousNotes, note]
+              : previousNotes.map((item) => (item.id === note.id ? note : item));
 
-          if (existingIndex === -1) {
-            return [note, ...previousNotes];
-          }
-
-          const nextNotes = [...previousNotes];
-          nextNotes[existingIndex] = note;
-          return nextNotes;
+          return nextNotes.sort((left, right) => left.sortOrder - right.sortOrder);
         });
       } catch {
         pushToast("error", "Realtime payload parse error");
@@ -319,6 +329,7 @@ export function useNotes({
               boardId
               title
               content
+              sortOrder
               embeddingPending
             }
           }
@@ -398,6 +409,7 @@ export function useNotes({
               boardId
               title
               content
+              sortOrder
               embeddingPending
               semanticScore
             }
@@ -466,6 +478,7 @@ export function useNotes({
             boardId
             title
             content
+            sortOrder
             embeddingPending
           }
         }
@@ -589,6 +602,13 @@ export function useNotes({
     isDeleting,
     isLoading,
     isCreating,
+    isReordering,
+    canReorderNotes:
+      canEditBoard &&
+      !isReordering &&
+      notesFilter === "all" &&
+      semanticResults === null &&
+      searchText.trim().length === 0,
     isSaving,
     showDeleteConfirm,
     lastSavedAt,
