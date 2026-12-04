@@ -13,7 +13,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     return (
       <input
         type={type}
-        className={cn(variant === "default" && inputBase, className)}
+        className={cn("motion-field", variant === "default" && inputBase, className)}
         ref={ref}
         {...props}
       />

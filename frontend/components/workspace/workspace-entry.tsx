@@ -197,7 +197,6 @@ export default function WorkspaceEntry({
         isCollaboratorsLoading: boards.isCollaboratorsLoading,
         collaboratorActionEmail: boards.collaboratorActionEmail,
         visibleNotes: notes.visibleNotes,
-        semanticResults: notes.semanticResults,
         isLoading: notes.isLoading,
         isBoardsLoading: boards.isBoardsLoading,
         canEditBoard: boards.canEditBoard,

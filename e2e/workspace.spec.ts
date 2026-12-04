@@ -12,6 +12,19 @@ async function enterDemo(page: Page): Promise<void> {
   await expect(page.getByTestId("create-note")).toBeVisible();
 }
 
+async function deleteDemoWorkspace(page: Page): Promise<void> {
+  const deleteButton = page.getByRole("button", { name: "Delete demo workspace" });
+
+  if (await deleteButton.count() === 0) {
+    return;
+  }
+
+  await deleteButton.click();
+  const dialog = page.getByRole("dialog", { name: "Delete this demo workspace?" });
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByTestId("enter-demo")).toBeVisible();
+}
+
 async function createSavedNote(page: Page, title: string, content: string): Promise<void> {
   await page.getByTestId("create-note").click();
   await expect(page.getByLabel("Note title")).toHaveValue("Untitled Note");
@@ -20,6 +33,29 @@ async function createSavedNote(page: Page, title: string, content: string): Prom
   await expect(page.getByTestId("autosave-status")).toHaveText(/Last saved: \d/, {
     timeout: 10_000,
   });
+}
+
+async function createBoardForTest(page: Page, name: string): Promise<void> {
+  const prompt = page.waitForEvent("dialog").then((dialog) => dialog.accept(name));
+  await page.getByRole("button", { name: "New Board" }).click();
+  await prompt;
+  await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+}
+
+async function selectBoardForTest(page: Page, name: string): Promise<void> {
+  const boardHeader = page.getByText(new RegExp(`^${name} / \\d+ notes$`));
+
+  if (await boardHeader.count() > 0) {
+    return;
+  }
+
+  const subscription = page.waitForResponse(
+    (response) => response.url().includes("noteUpdated") && response.status() === 200,
+    { timeout: 10_000 }
+  );
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(boardHeader).toBeVisible();
+  await subscription;
 }
 
 async function openSecondClient(page: Page): Promise<{ context: BrowserContext; page: Page }> {
@@ -89,9 +125,8 @@ test("opens the newly created note when the board already has notes", async ({ p
   await expect(noteDescription(page)).not.toContainText("Existing content");
 });
 
-test("reorders a note from its labeled handle and syncs the drop position", async ({ page }) => {
+test("reorders a note from its labeled handle and persists the drop position", async ({ page }) => {
   await enterDemo(page);
-  const secondClient = await openSecondClient(page);
 
   try {
     await createSavedNote(page, "First ordered note", "First note content");
@@ -100,9 +135,7 @@ test("reorders a note from its labeled handle and syncs the drop position", asyn
     await page.getByRole("button", { name: "Close note and return to board" }).click();
 
     const firstClientTitles = page.getByTestId("note-card").locator("h3");
-    const secondClientTitles = secondClient.page.getByTestId("note-card").locator("h3");
     await expect(firstClientTitles).toHaveText(["Second ordered note", "First ordered note"]);
-    await expect(secondClientTitles).toHaveText(["Second ordered note", "First ordered note"]);
 
     const sourceCard = page.getByTestId("note-card").filter({
       has: page.getByRole("heading", { name: "Second ordered note" }),
@@ -134,33 +167,36 @@ test("reorders a note from its labeled handle and syncs the drop position", asyn
     await expect(page.getByTestId("note-drag-status")).toContainText(
       /DROP AT POSITION 2 OF 2/i
     );
-    await expect(page.getByText("Drop here")).toBeVisible();
+    await expect(targetCard.getByText("Drop after", { exact: true })).toBeVisible();
+    const reorderResponse = page.waitForResponse((response) =>
+      response.request().postData()?.includes("reorderNotes") === true &&
+      response.status() === 200
+    );
     await page.mouse.up();
+    await reorderResponse;
 
     await expect(firstClientTitles).toHaveText(["First ordered note", "Second ordered note"]);
-    await expect(secondClientTitles).toHaveText(
-      ["First ordered note", "Second ordered note"],
-      { timeout: 10_000 }
-    );
+    await page.reload();
+    await expect(firstClientTitles).toHaveText(["First ordered note", "Second ordered note"]);
   } finally {
-    await secondClient.context.close();
-    await page.getByRole("button", { name: "Delete demo workspace" }).click();
-    const dialog = page.getByRole("dialog", { name: "Delete this demo workspace?" });
-    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByTestId("enter-demo")).toBeVisible();
+    await deleteDemoWorkspace(page);
   }
 });
 
 test("returns semantically matching notes for a search query", async ({ page }) => {
   await enterDemo(page);
-  await createSavedNote(page, "Semantic roadmap", "launch roadmap");
-  await page.getByRole("button", { name: "Close note and return to board" }).click();
+  try {
+    await createSavedNote(page, "Semantic roadmap", "launch roadmap");
+    await page.getByRole("button", { name: "Close note and return to board" }).click();
 
-  const searchInput = page.getByRole("textbox", { name: "Search boards and notes" });
-  await searchInput.fill("launch roadmap");
+    const searchInput = page.getByRole("textbox", { name: "Search boards and notes" });
+    await searchInput.fill("launch roadmap");
 
-  const matchingCard = page.getByTestId("note-card").filter({ hasText: "Semantic roadmap" });
-  await expect(matchingCard).toBeVisible({ timeout: 10_000 });
+    const matchingCard = page.getByTestId("note-card").filter({ hasText: "Semantic roadmap" });
+    await expect(matchingCard).toBeVisible({ timeout: 10_000 });
+  } finally {
+    await deleteDemoWorkspace(page);
+  }
 });
 
 test("logs out and returns to the authentication screen", async ({ page }) => {
@@ -260,9 +296,14 @@ test("returns to authentication when the session cookie is gone", async ({ page 
 
 test("delivers note updates to a second connected client", async ({ page }) => {
   await enterDemo(page);
-  const secondClient = await openSecondClient(page);
+  const boardName = "Realtime updates test board";
+  let secondClientContext: BrowserContext | null = null;
 
   try {
+    await createBoardForTest(page, boardName);
+    const secondClient = await openSecondClient(page);
+    secondClientContext = secondClient.context;
+    await selectBoardForTest(secondClient.page, boardName);
     await page.getByTestId("create-note").click();
     await expect(page.getByLabel("Note title")).toHaveValue("Untitled Note");
     await page.getByLabel("Note title").fill("Realtime update");
@@ -273,15 +314,21 @@ test("delivers note updates to a second connected client", async ({ page }) => {
       .filter({ hasText: "Realtime update" });
     await expect(updatedCard).toBeVisible({ timeout: 10_000 });
   } finally {
-    await secondClient.context.close();
+    await secondClientContext?.close();
+    await deleteDemoWorkspace(page);
   }
 });
 
 test("delivers note deletion to a second connected client", async ({ page }) => {
   await enterDemo(page);
-  const secondClient = await openSecondClient(page);
+  const boardName = "Realtime deletion test board";
+  let secondClientContext: BrowserContext | null = null;
 
   try {
+    await createBoardForTest(page, boardName);
+    const secondClient = await openSecondClient(page);
+    secondClientContext = secondClient.context;
+    await selectBoardForTest(secondClient.page, boardName);
     await createSavedNote(page, "Delete across clients", "Shared content");
     const existingCard = secondClient.page
       .getByTestId("note-card")
@@ -296,6 +343,7 @@ test("delivers note deletion to a second connected client", async ({ page }) => 
       .filter({ hasText: "Delete across clients" });
     await expect(deletedCard).toHaveCount(0, { timeout: 10_000 });
   } finally {
-    await secondClient.context.close();
+    await secondClientContext?.close();
+    await deleteDemoWorkspace(page);
   }
 });

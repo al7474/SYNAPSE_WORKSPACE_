@@ -37,7 +37,13 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, ...props }, ref) => {
     const resolvedSize = variant === "unstyled" ? "none" : size;
 
-    return <button className={cn(buttonVariants({ variant, size: resolvedSize }), className)} ref={ref} {...props} />;
+    return (
+      <button
+        className={cn(buttonVariants({ variant, size: resolvedSize }), "motion-control", className)}
+        ref={ref}
+        {...props}
+      />
+    );
   }
 );
 Button.displayName = "Button";

@@ -28,15 +28,21 @@ similarity search because Prisma cannot expose `Unsupported("vector(1024)")` fie
 - `frontend/app/page.tsx`: composition root. It selects the loading, authentication, or workspace experience and wires hooks to components.
 - `frontend/hooks/use-auth-session.ts`: browser session hydration, guest access, sign-in, registration, and logout state.
 - `frontend/hooks/use-boards.ts`: board loading, selection, permissions, sharing, deletion, and collaborator actions.
-- `frontend/hooks/use-notes.ts`: note loading, selection, autosave, semantic search, realtime updates, creation, and deletion.
+- `frontend/hooks/use-notes.ts`: note loading, selection, filtering, creation, deletion, and feature-state orchestration.
+- `frontend/hooks/use-note-autosave.ts`: debounced note writes and save status.
+- `frontend/hooks/use-note-search.ts`: semantic search state, debounce, and stale-request protection.
+- `frontend/hooks/use-note-subscriptions.ts`: board-scoped realtime note updates and deletions.
+- `frontend/hooks/use-note-reordering.ts`: pointer and keyboard reorder behavior plus layout animation.
 - `frontend/hooks/use-toasts.ts`: transient notification state and cleanup.
-- `frontend/lib/graphql-client.ts`: cookie-authenticated GraphQL requests, share-link ticket requests, and subscription URL construction. `frontend/lib/note-subscription.ts` opens note subscriptions and reopens share-link streams with a fresh ticket.
+- `frontend/lib/graphql-client.ts`: cookie-authenticated GraphQL transport, CSRF handling, share-link ticket requests, and subscription URL construction.
+- `frontend/lib/notes-api.ts` and `frontend/lib/boards-api.ts`: typed feature GraphQL operations used by hooks.
+- `frontend/lib/note-subscription.ts`: opens note subscriptions and reopens share-link streams with a fresh ticket.
 - `frontend/lib/session.ts`: guest and account session API calls; account identity is never persisted in local storage.
 - `frontend/components/auth/`: authentication and session-loading views.
-- `frontend/components/workspace/`: workspace shell, navigation, note grid, editor, dialogs, and notifications.
+- `frontend/components/workspace/`: workspace shell, navigation, note grid and card, editor, dialogs, and notifications.
 - `frontend/types/workspace.ts`: shared domain contracts for boards, notes, sessions, and toasts.
 
-Keep GraphQL and browser persistence inside hooks or `lib/` modules. Components should receive data and callbacks through typed props, and the page should remain a composition layer rather than a feature implementation.
+Keep GraphQL operations in typed feature API modules and browser persistence in hooks or `lib/` modules. Hooks coordinate focused feature workflows; components receive data and callbacks through typed props, and the page remains a composition layer rather than a feature implementation.
 
 ## Local infrastructure commands
 

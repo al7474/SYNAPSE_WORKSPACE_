@@ -91,7 +91,8 @@ export function WorkspaceSidebar({
       {isSidebarOpen && (
         <Button variant="unstyled"
           type="button"
-          className="fixed inset-x-0 bottom-0 top-menu-offset z-30 bg-shade/70 md:hidden"
+          data-motion="no-scale"
+          className="fixed inset-x-0 bottom-0 top-menu-offset z-30 bg-shade/70 workspace-overlay-enter md:hidden"
           onClick={onClose}
           aria-label="Close workspace navigation"
         />
@@ -101,7 +102,7 @@ export function WorkspaceSidebar({
         id="workspace-sidebar"
         className={
           isSidebarOpen
-            ? "fixed inset-x-auto bottom-0 left-0 top-menu-offset z-40 flex w-[88vw] max-w-popover flex-col border-r border-overlay/10 bg-background shadow-2xl md:static md:z-auto md:w-sidebar md:shrink-0 md:shadow-none"
+            ? "fixed inset-x-auto bottom-0 left-0 top-menu-offset z-40 flex w-[88vw] max-w-popover flex-col border-r border-overlay/10 bg-background shadow-2xl workspace-sidebar-enter md:static md:z-auto md:w-sidebar md:shrink-0 md:shadow-none"
             : "flex max-md:hidden w-sidebar shrink-0 flex-col border-r border-overlay/10 bg-background"
         }
       >

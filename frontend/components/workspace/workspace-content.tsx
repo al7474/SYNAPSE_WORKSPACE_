@@ -16,7 +16,6 @@ type WorkspaceContentProps = {
   isCollaboratorsLoading: boolean;
   collaboratorActionEmail: string | null;
   visibleNotes: Note[];
-  semanticResults: Note[] | null;
   isLoading: boolean;
   isBoardsLoading: boolean;
   canEditBoard: boolean;
@@ -52,7 +51,6 @@ export function WorkspaceContent({
   isCollaboratorsLoading,
   collaboratorActionEmail,
   visibleNotes,
-  semanticResults,
   isLoading,
   isBoardsLoading,
   canEditBoard,
@@ -115,24 +113,24 @@ export function WorkspaceContent({
 
         {!showBoardAccess && (
           isNoteEditorOpen && selectedId ? (
-            <NoteEditorPanel
-              selectedNote={selectedNote}
-              draftTitle={draftTitle}
-              draftContent={draftContent}
-              lastSavedAt={lastSavedAt}
-              canEditBoard={canEditBoard}
-              isDeleting={isDeleting}
-              onDraftTitleChange={onDraftTitleChange}
-              onDraftContentChange={onDraftContentChange}
-              onRequestDelete={onRequestDelete}
-              onClose={onCloseNote}
-            />
+            <div className="flex min-h-0 min-w-0 flex-1 workspace-surface-enter">
+              <NoteEditorPanel
+                selectedNote={selectedNote}
+                draftTitle={draftTitle}
+                draftContent={draftContent}
+                lastSavedAt={lastSavedAt}
+                canEditBoard={canEditBoard}
+                isDeleting={isDeleting}
+                onDraftTitleChange={onDraftTitleChange}
+                onDraftContentChange={onDraftContentChange}
+                onRequestDelete={onRequestDelete}
+                onClose={onCloseNote}
+              />
+            </div>
           ) : (
             <NotesGrid
               notes={visibleNotes}
-              semanticResults={semanticResults}
               isLoading={isLoading}
-              selectedId=""
               canEditBoard={canEditBoard}
               canReorderNotes={canReorderNotes}
               isCreating={isCreating}

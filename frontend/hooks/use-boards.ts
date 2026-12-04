@@ -1,13 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { graphQLRequest } from "@/lib/graphql-client";
+import {
+  accessSharedBoard,
+  createBoard as createBoardRequest,
+  createShareLink as createShareLinkRequest,
+  deleteBoard as deleteBoardRequest,
+  listBoardCollaborators,
+  listBoards,
+  removeBoardCollaborator as removeBoardCollaboratorRequest,
+  revokeShareLink as revokeShareLinkRequest,
+  setBoardCollaborator as setBoardCollaboratorRequest,
+} from "@/lib/boards-api";
 import { buildShareLink, mergeBoards } from "@/lib/board-utils";
 import type {
   Board,
   BoardCollaborator,
   BoardPermission,
-  SharedBoardAccess,
   ToastKind,
 } from "@/types/workspace";
 
@@ -73,24 +82,12 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     setIsBoardsLoading(true);
 
     try {
-      const data = await graphQLRequest<{ listBoards: Board[] }>(
-        `
-        query {
-          listBoards {
-            id
-            ownerId
-            name
-            shareLinkActive
-            sharePermission
-          }
-        }
-        `
-      );
+      const loadedBoards = await listBoards();
 
-      setBoards(data.listBoards);
+      setBoards(loadedBoards);
 
-      if (!activeBoardId && data.listBoards.length > 0) {
-        setActiveBoardId(data.listBoards[0].id);
+      if (!activeBoardId && loadedBoards.length > 0) {
+        setActiveBoardId(loadedBoards[0].id);
         setActiveShareToken(null);
         setActivePermission("edit");
       }
@@ -110,20 +107,7 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     setIsCollaboratorsLoading(true);
 
     try {
-      const data = await graphQLRequest<{ listBoardCollaborators: BoardCollaborator[] }>(
-        `
-        query ListBoardCollaborators($boardId: ID!) {
-          listBoardCollaborators(boardId: $boardId) {
-            boardId
-            email
-            permission
-          }
-        }
-        `,
-        { boardId: activeBoard.id }
-      );
-
-      setCollaborators(data.listBoardCollaborators);
+      setCollaborators(await listBoardCollaborators(activeBoard.id));
     } catch (error) {
       onStatusChange(error instanceof Error ? error.message : "Unable to load collaborators");
     } finally {
@@ -152,31 +136,15 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
 
     void (async () => {
       try {
-        const data = await graphQLRequest<{ accessSharedBoard: SharedBoardAccess }>(
-          `
-          query AccessSharedBoard($token: String!) {
-            accessSharedBoard(token: $token) {
-              permission
-              board {
-                id
-                ownerId
-                name
-                shareLinkActive
-                sharePermission
-              }
-            }
-          }
-          `,
-          { token: shareToken }
-        );
+        const sharedAccess = await accessSharedBoard(shareToken);
 
-        setBoards((previousBoards) => mergeBoards(previousBoards, data.accessSharedBoard.board));
-        setActiveBoardId(data.accessSharedBoard.board.id);
+        setBoards((previousBoards) => mergeBoards(previousBoards, sharedAccess.board));
+        setActiveBoardId(sharedAccess.board.id);
         setActiveShareToken(shareToken);
-        setActivePermission(data.accessSharedBoard.permission);
+        setActivePermission(sharedAccess.permission);
         clearShareTokenFromLocation();
         onStatusChange(
-          data.accessSharedBoard.permission === "edit"
+          sharedAccess.permission === "edit"
             ? "Shared board opened with edit access"
             : "Shared board opened in read-only mode"
         );
@@ -208,23 +176,10 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     setIsCreatingBoard(true);
 
     try {
-      const data = await graphQLRequest<{ createBoard: Board }>(
-        `
-        mutation CreateBoard($name: String!) {
-          createBoard(name: $name) {
-            id
-            ownerId
-            name
-            shareLinkActive
-            sharePermission
-          }
-        }
-        `,
-        { name: name.trim() }
-      );
+      const createdBoard = await createBoardRequest(name.trim());
 
-      setBoards((previousBoards) => [data.createBoard, ...previousBoards]);
-      setActiveBoardId(data.createBoard.id);
+      setBoards((previousBoards) => [createdBoard, ...previousBoards]);
+      setActiveBoardId(createdBoard.id);
       setActiveShareToken(null);
       setActivePermission("edit");
       onStatusChange("Board created");
@@ -255,16 +210,9 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
       setDeletingBoardId(boardToDelete.id);
 
       try {
-        const data = await graphQLRequest<{ deleteBoard: boolean }>(
-          `
-          mutation DeleteBoard($id: ID!) {
-            deleteBoard(id: $id)
-          }
-          `,
-          { id: boardToDelete.id }
-        );
+        const deleted = await deleteBoardRequest(boardToDelete.id);
 
-        if (!data.deleteBoard) {
+        if (!deleted) {
           throw new Error("Board could not be deleted");
         }
 
@@ -311,16 +259,9 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     }
 
     try {
-      const data = await graphQLRequest<{ createShareLink: string }>(
-        `
-        mutation CreateShareLink($boardId: ID!, $permission: BoardPermission!) {
-          createShareLink(boardId: $boardId, permission: $permission)
-        }
-        `,
-        { boardId: targetBoard.id, permission }
-      );
+      const shareToken = await createShareLinkRequest(targetBoard.id, permission);
 
-      const link = buildShareLink(data.createShareLink);
+      const link = buildShareLink(shareToken);
       await navigator.clipboard.writeText(link);
 
       setBoards((previousBoards) =>
@@ -329,7 +270,7 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
               ? {
                   ...board,
                   shareLinkActive: true,
-                  shareToken: data.createShareLink,
+                  shareToken,
                   sharePermission: permission,
                 }
             : board
@@ -395,16 +336,9 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
       }
 
       try {
-        const data = await graphQLRequest<{ revokeShareLink: boolean }>(
-          `
-          mutation RevokeShareLink($boardId: ID!) {
-            revokeShareLink(boardId: $boardId)
-          }
-          `,
-          { boardId: targetBoard.id }
-        );
+        const revoked = await revokeShareLinkRequest(targetBoard.id);
 
-        if (!data.revokeShareLink) {
+        if (!revoked) {
           throw new Error("Share link could not be revoked");
         }
 
@@ -459,18 +393,7 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     const permission = permissionInput as BoardPermission;
 
     try {
-      await graphQLRequest<{ setBoardCollaborator: BoardCollaborator }>(
-        `
-        mutation SetBoardCollaborator($boardId: ID!, $email: String!, $permission: BoardPermission!) {
-          setBoardCollaborator(boardId: $boardId, email: $email, permission: $permission) {
-            boardId
-            email
-            permission
-          }
-        }
-        `,
-        { boardId: activeBoard.id, email, permission }
-      );
+      await setBoardCollaboratorRequest(activeBoard.id, email, permission);
 
       pushToast("success", `Access updated for ${email}`);
       onStatusChange(`Collaborator ${email} -> ${permission}`);
@@ -496,22 +419,15 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
       setCollaboratorActionEmail(email);
 
       try {
-        const data = await graphQLRequest<{ setBoardCollaborator: BoardCollaborator }>(
-          `
-          mutation SetBoardCollaborator($boardId: ID!, $email: String!, $permission: BoardPermission!) {
-            setBoardCollaborator(boardId: $boardId, email: $email, permission: $permission) {
-              boardId
-              email
-              permission
-            }
-          }
-          `,
-          { boardId: activeBoard.id, email, permission }
+        const updatedCollaborator = await setBoardCollaboratorRequest(
+          activeBoard.id,
+          email,
+          permission
         );
 
         setCollaborators((previousCollaborators) =>
           previousCollaborators.map((collaborator) =>
-            collaborator.email === email ? data.setBoardCollaborator : collaborator
+            collaborator.email === email ? updatedCollaborator : collaborator
           )
         );
         pushToast("success", `Access updated for ${email}`);
@@ -546,16 +462,9 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
       setCollaboratorActionEmail(email);
 
       try {
-        const data = await graphQLRequest<{ removeBoardCollaborator: boolean }>(
-          `
-          mutation RemoveBoardCollaborator($boardId: ID!, $email: String!) {
-            removeBoardCollaborator(boardId: $boardId, email: $email)
-          }
-          `,
-          { boardId: activeBoard.id, email }
-        );
+        const removed = await removeBoardCollaboratorRequest(activeBoard.id, email);
 
-        if (!data.removeBoardCollaborator) {
+        if (!removed) {
           throw new Error("Collaborator not removed");
         }
 

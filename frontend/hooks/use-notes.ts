@@ -1,8 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { graphQLRequest } from "@/lib/graphql-client";
-import { openNoteSubscription } from "@/lib/note-subscription";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  createBoardNote,
+  deleteBoardNote,
+  listBoardNotes,
+  reorderBoardNotes,
+} from "@/lib/notes-api";
+import { useNoteAutosave } from "@/hooks/use-note-autosave";
+import { useNoteSearch } from "@/hooks/use-note-search";
+import { useNoteSubscriptions } from "@/hooks/use-note-subscriptions";
 import type { Note, NoteReorder, NotesFilter, ToastKind } from "@/types/workspace";
 
 type UseNotesOptions = {
@@ -26,21 +33,17 @@ export function useNotes({
   const [selectedId, setSelectedId] = useState("");
   const [draftTitle, setDraftTitle] = useState("Quick note");
   const [draftContent, setDraftContent] = useState("Start writing your Synapse note...");
-  const [searchText, setSearchText] = useState("");
-  const [minSimilarity, setMinSimilarity] = useState(0.62);
   const [notesFilter, setNotesFilter] = useState<NotesFilter>("all");
-  const [isManualSearching, setIsManualSearching] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [lastSavedAt, setLastSavedAt] = useState("");
-  const [semanticResults, setSemanticResults] = useState<Note[] | null>(null);
-
-  const autoSearchDebounceRef = useRef<number | null>(null);
-  const semanticRequestSeqRef = useRef(0);
+  const search = useNoteSearch({
+    activeBoardId,
+    activeShareToken,
+    onStatusChange,
+  });
 
   const selectedNote = useMemo(
     () => notes.find((note) => note.id === selectedId) || null,
@@ -60,8 +63,8 @@ export function useNotes({
   }, [notes, notesFilter]);
 
   const visibleNotes = useMemo(
-    () => semanticResults || filteredNotes,
-    [filteredNotes, semanticResults]
+    () => search.semanticResults || filteredNotes,
+    [filteredNotes, search.semanticResults]
   );
 
   const loadNotes = useCallback(async () => {
@@ -73,33 +76,21 @@ export function useNotes({
     onStatusChange("Loading notes...");
 
     try {
-      const data = await graphQLRequest<{ listNotes: Note[] }>(
-        `
-        query ListNotes($boardId: ID!, $shareToken: String) {
-          listNotes(boardId: $boardId, shareToken: $shareToken) {
-            id
-            boardId
-            title
-            content
-            sortOrder
-            embeddingPending
-            semanticScore
-          }
-        }
-        `,
-        { boardId: activeBoardId, shareToken: activeShareToken }
-      );
+      const boardNotes = await listBoardNotes({
+        boardId: activeBoardId,
+        shareToken: activeShareToken,
+      });
 
-      setNotes(data.listNotes);
-      setSemanticResults(null);
-      setSelectedId((previousSelectedId) => previousSelectedId || data.listNotes[0]?.id || "");
+      setNotes(boardNotes);
+      search.clearSemanticResults();
+      setSelectedId((previousSelectedId) => previousSelectedId || boardNotes[0]?.id || "");
       onStatusChange("Workspace synced");
     } catch (error) {
       onStatusChange(error instanceof Error ? error.message : "Failed to load notes");
     } finally {
       setIsLoading(false);
     }
-  }, [activeBoardId, activeShareToken, onStatusChange, sessionId]);
+  }, [activeBoardId, activeShareToken, onStatusChange, search.clearSemanticResults, sessionId]);
 
   const handleReorderNote = useCallback(
     async ({ noteId, targetNoteId, position }: NoteReorder) => {
@@ -135,27 +126,13 @@ export function useNotes({
       onStatusChange("Saving note order...");
 
       try {
-        const data = await graphQLRequest<{ reorderNotes: Note[] }>(
-          `
-          mutation ReorderNotes($boardId: ID!, $shareToken: String, $noteIds: [ID!]!) {
-            reorderNotes(boardId: $boardId, shareToken: $shareToken, noteIds: $noteIds) {
-              id
-              boardId
-              title
-              content
-              sortOrder
-              embeddingPending
-            }
-          }
-          `,
-          {
-            boardId: activeBoardId,
-            shareToken: activeShareToken,
-            noteIds: nextNotes.map((note) => note.id),
-          }
-        );
+        const reorderedNotes = await reorderBoardNotes({
+          boardId: activeBoardId,
+          shareToken: activeShareToken,
+          noteIds: nextNotes.map((note) => note.id),
+        });
 
-        setNotes(data.reorderNotes);
+        setNotes(reorderedNotes);
         onStatusChange("Note order saved");
       } catch (error) {
         await loadNotes();
@@ -182,83 +159,54 @@ export function useNotes({
     void loadNotes();
   }, [loadNotes]);
 
-  useEffect(() => {
-    if (!sessionId || !activeBoardId) {
-      return;
-    }
+  const handleRealtimeNoteUpdated = useCallback((note: Note) => {
+    setNotes((previousNotes) => {
+      const existingIndex = previousNotes.findIndex((item) => item.id === note.id);
+      const nextNotes =
+        existingIndex === -1
+          ? [...previousNotes, note]
+          : previousNotes.map((item) => (item.id === note.id ? note : item));
 
-    const handleUpdatedMessage = (event: Event) => {
-      try {
-        const payload = JSON.parse((event as MessageEvent<string>).data) as {
-          data?: { noteUpdated?: Note };
-        };
-        const note = payload.data?.noteUpdated;
-
-        if (!note) {
-          return;
-        }
-
-        setNotes((previousNotes) => {
-          const existingIndex = previousNotes.findIndex((item) => item.id === note.id);
-          const nextNotes =
-            existingIndex === -1
-              ? [...previousNotes, note]
-              : previousNotes.map((item) => (item.id === note.id ? note : item));
-
-          return nextNotes.sort((left, right) => left.sortOrder - right.sortOrder);
-        });
-      } catch {
-        pushToast("error", "Realtime payload parse error");
-      }
-    };
-
-    const handleDeletedMessage = (event: Event) => {
-      try {
-        const payload = JSON.parse((event as MessageEvent<string>).data) as {
-          data?: { noteDeleted?: string };
-        };
-        const deletedNoteId = payload.data?.noteDeleted;
-
-        if (!deletedNoteId) {
-          return;
-        }
-
-        setNotes((previousNotes) => previousNotes.filter((note) => note.id !== deletedNoteId));
-        setSemanticResults((previousResults) =>
-          previousResults ? previousResults.filter((note) => note.id !== deletedNoteId) : null
-        );
-        setSelectedId((previousSelectedId) =>
-          previousSelectedId === deletedNoteId ? "" : previousSelectedId
-        );
-      } catch {
-        pushToast("error", "Realtime payload parse error");
-      }
-    };
-
-    const handleRealtimeError = () => {
-      pushToast("error", "Realtime connection interrupted");
-    };
-
-    const stopUpdatedSubscription = openNoteSubscription({
-      boardId: activeBoardId,
-      shareToken: activeShareToken,
-      eventName: "noteUpdated",
-      onMessage: handleUpdatedMessage,
-      onError: handleRealtimeError,
+      return nextNotes.sort((left, right) => left.sortOrder - right.sortOrder);
     });
-    const stopDeletedSubscription = openNoteSubscription({
-      boardId: activeBoardId,
-      shareToken: activeShareToken,
-      eventName: "noteDeleted",
-      onMessage: handleDeletedMessage,
-      onError: handleRealtimeError,
-    });
+  }, []);
 
-    return () => {
-      stopUpdatedSubscription();
-      stopDeletedSubscription();
-    };
-  }, [activeBoardId, activeShareToken, pushToast, sessionId]);
+  const handleRealtimeNoteDeleted = useCallback(
+    (deletedNoteId: string) => {
+      setNotes((previousNotes) => previousNotes.filter((note) => note.id !== deletedNoteId));
+      search.removeSemanticResult(deletedNoteId);
+      setSelectedId((previousSelectedId) =>
+        previousSelectedId === deletedNoteId ? "" : previousSelectedId
+      );
+    },
+    [search.removeSemanticResult]
+  );
+
+  const handleRealtimeError = useCallback(() => {
+    pushToast("error", "Realtime connection interrupted");
+  }, [pushToast]);
+
+  useNoteSubscriptions({
+    sessionId,
+    activeBoardId,
+    activeShareToken,
+    onNoteUpdated: handleRealtimeNoteUpdated,
+    onNoteDeleted: handleRealtimeNoteDeleted,
+    onError: handleRealtimeError,
+  });
+
+  const autosave = useNoteAutosave({
+    activeBoardId,
+    activeShareToken,
+    canEditBoard,
+    selectedId,
+    selectedNote,
+    draftTitle,
+    draftContent,
+    onNoteUpdated: handleRealtimeNoteUpdated,
+    onStatusChange,
+    pushToast,
+  });
 
   useEffect(() => {
     if (!activeBoardId) {
@@ -268,7 +216,6 @@ export function useNotes({
     setSelectedId("");
     setDraftTitle("Quick note");
     setDraftContent("Start writing your Synapse note...");
-    setSemanticResults(null);
   }, [activeBoardId, activeShareToken]);
 
   useEffect(() => {
@@ -294,173 +241,6 @@ export function useNotes({
     }
   }, [notes, selectedId, selectedNote]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        onStatusChange("Manual save shortcut captured. Autosave remains active.");
-        pushToast("info", "Autosave is active. Changes sync automatically.");
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onStatusChange, pushToast]);
-
-  useEffect(() => {
-    if (!selectedId || !selectedNote || !canEditBoard) {
-      return;
-    }
-
-    if (draftTitle === selectedNote.title && draftContent === selectedNote.content) {
-      return;
-    }
-
-    const timer = window.setTimeout(async () => {
-      setIsSaving(true);
-      onStatusChange("Autosaving...");
-
-      try {
-        const data = await graphQLRequest<{ updateNote: Note }>(
-          `
-          mutation UpdateNote($boardId: ID!, $shareToken: String, $id: ID!, $title: String, $content: String) {
-            updateNote(boardId: $boardId, shareToken: $shareToken, id: $id, title: $title, content: $content) {
-              id
-              boardId
-              title
-              content
-              sortOrder
-              embeddingPending
-            }
-          }
-          `,
-          {
-            boardId: activeBoardId,
-            shareToken: activeShareToken,
-            id: selectedId,
-            title: draftTitle,
-            content: draftContent,
-          }
-        );
-
-        const updatedNote = data.updateNote;
-        setNotes((previousNotes) =>
-          previousNotes.map((note) => (note.id === updatedNote.id ? updatedNote : note))
-        );
-        setLastSavedAt(new Date().toLocaleTimeString());
-        onStatusChange("Autosave complete");
-      } catch (error) {
-        onStatusChange(error instanceof Error ? error.message : "Autosave failed");
-        pushToast("error", "Autosave failed");
-      } finally {
-        setIsSaving(false);
-      }
-    }, 2500);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    activeBoardId,
-    activeShareToken,
-    canEditBoard,
-    draftContent,
-    draftTitle,
-    onStatusChange,
-    pushToast,
-    selectedId,
-    selectedNote,
-    sessionId,
-  ]);
-
-  const runSemanticSearch = useCallback(
-    async (rawQuery: string, mode: "auto" | "manual") => {
-      if (!activeBoardId) {
-        return;
-      }
-
-      const requestId = ++semanticRequestSeqRef.current;
-      const query = rawQuery.trim();
-      const isManual = mode === "manual";
-
-      if (!query) {
-        setSemanticResults(null);
-        onStatusChange("Showing latest notes");
-        return;
-      }
-
-      if (query.length < 3) {
-        setSemanticResults(null);
-        if (isManual) {
-          onStatusChange("Type at least 3 characters for semantic search");
-        }
-        return;
-      }
-
-      if (isManual) {
-        setIsManualSearching(true);
-        onStatusChange("Running semantic search...");
-      }
-
-      try {
-        const data = await graphQLRequest<{ semanticSearch: Note[] }>(
-          `
-          query SemanticSearch($boardId: ID!, $shareToken: String, $query: String!, $limit: Int, $minSimilarity: Float) {
-            semanticSearch(boardId: $boardId, shareToken: $shareToken, query: $query, limit: $limit, minSimilarity: $minSimilarity) {
-              id
-              boardId
-              title
-              content
-              sortOrder
-              embeddingPending
-              semanticScore
-            }
-          }
-          `,
-          {
-            boardId: activeBoardId,
-            shareToken: activeShareToken,
-            query,
-            limit: 8,
-            minSimilarity,
-          }
-        );
-
-        if (requestId !== semanticRequestSeqRef.current) {
-          return;
-        }
-
-        setSemanticResults(data.semanticSearch);
-        onStatusChange(`Semantic search results: ${data.semanticSearch.length}`);
-      } catch (error) {
-        if (requestId !== semanticRequestSeqRef.current) {
-          return;
-        }
-
-        onStatusChange(error instanceof Error ? error.message : "Semantic search failed");
-      } finally {
-        if (isManual) {
-          setIsManualSearching(false);
-        }
-      }
-    },
-    [activeBoardId, activeShareToken, minSimilarity, onStatusChange, sessionId]
-  );
-
-  useEffect(() => {
-    if (autoSearchDebounceRef.current !== null) {
-      window.clearTimeout(autoSearchDebounceRef.current);
-    }
-
-    autoSearchDebounceRef.current = window.setTimeout(() => {
-      void runSemanticSearch(searchText, "auto");
-    }, 450);
-
-    return () => {
-      if (autoSearchDebounceRef.current !== null) {
-        window.clearTimeout(autoSearchDebounceRef.current);
-      }
-    };
-  }, [minSimilarity, runSemanticSearch, searchText]);
-
   const handleCreateNote = useCallback(async (): Promise<boolean> => {
     if (!activeBoardId || !canEditBoard) {
       return false;
@@ -470,28 +250,12 @@ export function useNotes({
     onStatusChange("Creating note...");
 
     try {
-      const data = await graphQLRequest<{ createNote: Note }>(
-        `
-        mutation CreateNote($boardId: ID!, $shareToken: String, $title: String!, $content: String!) {
-          createNote(boardId: $boardId, shareToken: $shareToken, title: $title, content: $content) {
-            id
-            boardId
-            title
-            content
-            sortOrder
-            embeddingPending
-          }
-        }
-        `,
-        {
-          boardId: activeBoardId,
-          shareToken: activeShareToken,
-          title: "Untitled Note",
-          content: "",
-        }
-      );
-
-      const createdNote = data.createNote;
+      const createdNote = await createBoardNote({
+        boardId: activeBoardId,
+        shareToken: activeShareToken,
+        title: "Untitled Note",
+        content: "",
+      });
       setNotes((previousNotes) => [
         createdNote,
         ...previousNotes.filter((note) => note.id !== createdNote.id),
@@ -529,26 +293,19 @@ export function useNotes({
     onStatusChange("Deleting note...");
 
     try {
-      const data = await graphQLRequest<{ deleteNote: boolean }>(
-        `
-        mutation DeleteNote($boardId: ID!, $shareToken: String, $id: ID!) {
-          deleteNote(boardId: $boardId, shareToken: $shareToken, id: $id)
-        }
-        `,
-        {
-          boardId: activeBoardId,
-          shareToken: activeShareToken,
-          id: selectedId,
-        }
-      );
+      const deleted = await deleteBoardNote({
+        boardId: activeBoardId,
+        shareToken: activeShareToken,
+        noteId: selectedId,
+      });
 
-      if (!data.deleteNote) {
+      if (!deleted) {
         throw new Error("Unable to delete note");
       }
 
       const nextNotes = notes.filter((note) => note.id !== selectedId);
       setNotes(nextNotes);
-      setSemanticResults(null);
+      search.clearSemanticResults();
 
       if (nextNotes.length > 0) {
         setSelectedId(nextNotes[0].id);
@@ -574,6 +331,7 @@ export function useNotes({
     notes,
     onStatusChange,
     pushToast,
+    search.clearSemanticResults,
     selectedId,
     sessionId,
   ]);
@@ -583,9 +341,9 @@ export function useNotes({
     setSelectedId("");
     setDraftTitle("Quick note");
     setDraftContent("Start writing your Synapse note...");
-    setSemanticResults(null);
+    search.clearSemanticResults();
     setShowDeleteConfirm(false);
-  }, []);
+  }, [search.clearSemanticResults]);
 
   return {
     notes,
@@ -594,11 +352,11 @@ export function useNotes({
     selectedNote,
     draftTitle,
     draftContent,
-    searchText,
-    minSimilarity,
+    searchText: search.searchText,
+    minSimilarity: search.minSimilarity,
     notesFilter,
-    semanticResults,
-    isManualSearching,
+    semanticResults: search.semanticResults,
+    isManualSearching: search.isManualSearching,
     isDeleting,
     isLoading,
     isCreating,
@@ -607,20 +365,20 @@ export function useNotes({
       canEditBoard &&
       !isReordering &&
       notesFilter === "all" &&
-      semanticResults === null &&
-      searchText.trim().length === 0,
-    isSaving,
+      search.semanticResults === null &&
+      search.searchText.trim().length === 0,
+    isSaving: autosave.isSaving,
     showDeleteConfirm,
-    lastSavedAt,
+    lastSavedAt: autosave.lastSavedAt,
     setSelectedId,
     setDraftTitle,
     setDraftContent,
-    setSearchText,
-    setMinSimilarity,
+    setSearchText: search.setSearchText,
+    setMinSimilarity: search.setMinSimilarity,
     setNotesFilter,
     setShowDeleteConfirm,
     loadNotes,
-    runSemanticSearch,
+    runSemanticSearch: search.runSemanticSearch,
     handleCreateNote,
     handleDeleteSelected,
     handleReorderNote,

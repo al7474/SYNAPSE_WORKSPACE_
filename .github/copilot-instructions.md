@@ -31,6 +31,14 @@ You are an expert AI pair programmer. Always generate code following these stric
 - **UX & State Management:** Always handle loading, empty, and error states gracefully. 
 - **Free-Tier Host Awareness:** Since the backend is hosted on a free-tier server (e.g., Render) that spins down after inactivity, implement elegant frontend loading states ("Initializing secure workspace environment...") to handle cold-starts gracefully.
 
+## Frontend Architecture
+- **Route composition:** Keep `frontend/app/page.tsx` as the composition root. Route files should select and wire feature components, not contain feature business logic.
+- **Feature API modules:** Keep typed GraphQL operations and request/response mapping in domain API modules such as `frontend/lib/notes-api.ts` and `frontend/lib/boards-api.ts`. Keep `graphql-client.ts` focused on transport, CSRF, and shared GraphQL errors.
+- **Focused hooks:** Hooks should coordinate one domain workflow. Extract independent lifecycle concerns such as autosave, semantic search, realtime subscriptions, and drag interactions into focused hooks rather than growing a single feature hook.
+- **Presentational components:** Keep components focused on rendering and typed callbacks. Extract reusable or complex UI elements, such as individual note cards, instead of mixing them with grid-level interaction logic.
+- **Domain types:** Keep cross-feature contracts in `frontend/types/workspace.ts`; keep types used by only one feature next to that feature.
+- **State management:** Prefer local React state and the existing API/hooks. Add a global state or caching dependency only when a clear requirement cannot be met with current patterns.
+
 ## Testing & Validation
 - **During implementation:** Run the smallest test or check that directly verifies the changed behavior. Do not run broad or core regression suites for unrelated changes or after every edit.
 - **Avoid redundant runs:** Run each relevant check once after a coherent change. Repeat it only if the relevant code, test, or configuration changed afterward, or if the result failed or was ambiguous.
