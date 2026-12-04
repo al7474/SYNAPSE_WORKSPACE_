@@ -31,6 +31,14 @@ You are an expert AI pair programmer. Always generate code following these stric
 - **UX & State Management:** Always handle loading, empty, and error states gracefully. 
 - **Free-Tier Host Awareness:** Since the backend is hosted on a free-tier server (e.g., Render) that spins down after inactivity, implement elegant frontend loading states ("Initializing secure workspace environment...") to handle cold-starts gracefully.
 
+## Backend Architecture
+- **Composition root:** Keep `backend/src/index.ts` focused on process startup, dependency wiring, server lifecycle, and shutdown. Keep HTTP dispatch in `backend/src/http/`; put scheduled maintenance in explicit worker modules with start/stop lifecycles.
+- **Transport boundaries:** Keep HTTP parsing, status codes, cookies, and protocol responses in HTTP handlers; keep GraphQL resolvers thin by translating validated arguments, calling services, and publishing events.
+- **Domain services:** Put authorization and business rules in feature services, not in transport handlers. Reuse the same service rules across GraphQL and MCP instead of duplicating them.
+- **Database access:** Use generated Prisma Client directly in feature services. Use parameterized raw Prisma queries only for operations Prisma cannot express, such as pgvector operators.
+- **Module cohesion:** Keep code in the existing feature modules (`auth`, `notes`, `embeddings`, `subscriptions`, and `mcp`). Split a module when it has independent responsibilities or lifecycle, not only to reduce line count; avoid generic repository or service layers without a concrete reuse need.
+- **Boundary validation:** Validate and normalize untrusted HTTP, GraphQL, and MCP input at the transport boundary; pass typed values into services and preserve explicit errors.
+
 ## Frontend Architecture
 - **Route composition:** Keep `frontend/app/page.tsx` as the composition root. Route files should select and wire feature components, not contain feature business logic.
 - **Feature API modules:** Keep typed GraphQL operations and request/response mapping in domain API modules such as `frontend/lib/notes-api.ts` and `frontend/lib/boards-api.ts`. Keep `graphql-client.ts` focused on transport, CSRF, and shared GraphQL errors.

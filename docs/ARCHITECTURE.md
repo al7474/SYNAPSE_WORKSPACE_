@@ -44,6 +44,17 @@ similarity search because Prisma cannot expose `Unsupported("vector(1024)")` fie
 
 Keep GraphQL operations in typed feature API modules and browser persistence in hooks or `lib/` modules. Hooks coordinate focused feature workflows; components receive data and callbacks through typed props, and the page remains a composition layer rather than a feature implementation.
 
+## Backend module boundaries
+
+- `backend/src/index.ts`: process composition, dependency wiring, HTTP server lifecycle, and graceful shutdown.
+- `backend/src/http/server.ts`: Node HTTP routing, security headers, health/readiness endpoints, and transport delegation.
+- `backend/src/graphql/schema.ts`: GraphQL schema, thin argument-to-service resolver mapping, and subscription authorization/event publishing.
+- `backend/src/modules/auth/`, `notes/`, `embeddings/`, `subscriptions/`, and `mcp/`: feature-specific transport handlers, domain services, and types. Keep authorization and business rules in services so GraphQL and MCP share them.
+- `backend/src/workers/maintenance-workers.ts`: scheduled embedding reindexing and expiration cleanup, with an explicit stop function for application shutdown.
+- `backend/prisma/schema.prisma` and `backend/prisma/migrations/`: database contract and versioned schema/data changes.
+
+Keep the process entry point focused on composition rather than implementing domain behavior. Keep HTTP and GraphQL boundaries responsible for parsing and validating requests, then delegate domain decisions to typed services. Use Prisma Client directly in feature services; keep raw parameterized Prisma SQL limited to pgvector operations Prisma cannot represent.
+
 ## Local infrastructure commands
 
 - `pnpm db:up`: start PostgreSQL + pgvector via `compose.yaml`.
