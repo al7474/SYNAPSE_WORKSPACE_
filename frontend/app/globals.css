@@ -152,6 +152,11 @@ body {
 	animation: note-card-settle var(--motion-standard) var(--motion-ease-out);
 }
 
+.note-card-drag-overlay {
+	filter: drop-shadow(0 1rem 1.5rem rgb(var(--shade) / 0.45));
+	transform: scale(1.025) rotate(0.35deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
@@ -160,6 +165,10 @@ body {
 		animation-iteration-count: 1 !important;
 		scroll-behavior: auto !important;
 		transition-duration: 0.01ms !important;
+	}
+
+	.note-card-drag-overlay {
+		transform: none;
 	}
 
 	.motion-control:active:not(:disabled):not([data-motion="no-scale"]) {

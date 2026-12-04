@@ -1,9 +1,13 @@
 "use client";
 
-import type { KeyboardEvent, PointerEvent } from "react";
+import type { CSSProperties, KeyboardEvent, Ref } from "react";
 import { GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
+import type {
+  DraggableAttributes,
+  DraggableSyntheticListeners,
+} from "@dnd-kit/core";
 import type { Note } from "@/types/workspace";
 
 type NoteCardProps = {
@@ -11,11 +15,15 @@ type NoteCardProps = {
   isDragged: boolean;
   isDropTarget: boolean;
   dropTargetPosition: "before" | "after";
-  isSettling: boolean;
   canReorder: boolean;
+  isOverlay?: boolean;
+  style?: CSSProperties;
+  nodeRef?: Ref<HTMLElement>;
+  dragHandleRef?: Ref<HTMLButtonElement>;
+  dragHandleAttributes?: DraggableAttributes;
+  dragHandleListeners?: DraggableSyntheticListeners;
   onSelect: (noteId: string) => void;
-  onPointerDown: (event: PointerEvent<HTMLButtonElement>, noteId: string) => void;
-  onReorderKeyDown: (event: KeyboardEvent<HTMLButtonElement>, noteId: string) => void;
+  onReorderKeyDown?: (event: KeyboardEvent<HTMLButtonElement>, noteId: string) => void;
 };
 
 export function NoteCard({
@@ -23,10 +31,14 @@ export function NoteCard({
   isDragged,
   isDropTarget,
   dropTargetPosition,
-  isSettling,
   canReorder,
+  isOverlay = false,
+  style,
+  nodeRef,
+  dragHandleRef,
+  dragHandleAttributes,
+  dragHandleListeners,
   onSelect,
-  onPointerDown,
   onReorderKeyDown,
 }: NoteCardProps) {
   const preview = (note.content || "No content yet").replace(/\s+/g, " ").trim().slice(0, 160);
@@ -34,11 +46,13 @@ export function NoteCard({
 
   return (
     <article
-      data-testid="note-card"
-      data-note-id={note.id}
+      data-testid={isOverlay ? undefined : "note-card"}
+      data-note-id={isOverlay ? undefined : note.id}
+      ref={nodeRef}
+      style={style}
       className={[
         "relative aspect-square min-h-45 min-w-0",
-        isSettling && "note-card-settle",
+        isOverlay && "note-card-drag-overlay",
       ].filter(Boolean).join(" ")}
     >
       <Button
@@ -48,7 +62,8 @@ export function NoteCard({
           "flex h-full w-full flex-col overflow-hidden border p-4.25 text-left transition-[transform,opacity,box-shadow,border-color] duration-200 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
           "border-overlay/10 bg-card-translucent/40 hover:border-subtle",
           isDropTarget && "border-primary bg-primary/5 shadow-card-inset",
-          isDragged && "pointer-events-none border-primary bg-secondary opacity-40 shadow-card-lift",
+          isDragged && "pointer-events-none border-dashed border-primary bg-secondary opacity-25",
+          isOverlay && "border-primary/70 bg-card shadow-card-lift",
         ].filter(Boolean).join(" ")}
         onClick={() => onSelect(note.id)}
       >
@@ -93,12 +108,18 @@ export function NoteCard({
           aria-label={`Drag ${note.title || "Untitled"} to reorder`}
           title={`Drag ${note.title || "Untitled"} to reorder`}
           aria-describedby="note-reorder-instructions"
+          ref={dragHandleRef}
+          {...dragHandleAttributes}
+          {...dragHandleListeners}
+          onKeyDown={
+            onReorderKeyDown
+              ? (event) => onReorderKeyDown(event, note.id)
+              : undefined
+          }
           className={[
             "absolute right-2 top-2 z-10 grid h-8 w-8 touch-none select-none place-items-center border border-overlay/20 bg-background text-muted-foreground cursor-grab hover:border-primary hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing",
-            isDragged && "border-primary bg-secondary text-primary shadow-card-lift",
+            isDragged && "border-primary bg-secondary text-primary",
           ].filter(Boolean).join(" ")}
-          onPointerDown={(event) => onPointerDown(event, note.id)}
-          onKeyDown={(event) => onReorderKeyDown(event, note.id)}
         >
           <GripVertical size={18} aria-hidden="true" />
         </Button>

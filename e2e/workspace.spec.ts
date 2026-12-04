@@ -167,16 +167,38 @@ test("reorders a note from its labeled handle and persists the drop position", a
     await expect(page.getByTestId("note-drag-status")).toContainText(
       /DROP AT POSITION 2 OF 2/i
     );
+    await expect(page.getByTestId("note-drag-overlay")).toBeVisible();
     await expect(targetCard.getByText("Drop after", { exact: true })).toBeVisible();
     const reorderResponse = page.waitForResponse((response) =>
       response.request().postData()?.includes("reorderNotes") === true &&
       response.status() === 200
     );
     await page.mouse.up();
-    await reorderResponse;
+    const reorderPayload: {
+      data?: { reorderNotes?: Array<{ id: string; title: string }> };
+    } = await (await reorderResponse).json();
+    expect(reorderPayload.data?.reorderNotes?.map((note) => note.title)).toEqual([
+      "First ordered note",
+      "Second ordered note",
+    ]);
 
     await expect(firstClientTitles).toHaveText(["First ordered note", "Second ordered note"]);
-    await page.reload();
+    const keyboardHandle = page.getByRole("button", {
+      name: "Drag First ordered note to reorder",
+    });
+    const keyboardReorderResponse = page.waitForResponse((response) =>
+      response.request().postData()?.includes("reorderNotes") === true &&
+      response.status() === 200
+    );
+    await keyboardHandle.press("ArrowDown");
+    await keyboardReorderResponse;
+    await expect(firstClientTitles).toHaveText(["Second ordered note", "First ordered note"]);
+    const restoreOrderResponse = page.waitForResponse((response) =>
+      response.request().postData()?.includes("reorderNotes") === true &&
+      response.status() === 200
+    );
+    await keyboardHandle.press("ArrowUp");
+    await restoreOrderResponse;
     await expect(firstClientTitles).toHaveText(["First ordered note", "Second ordered note"]);
   } finally {
     await deleteDemoWorkspace(page);
