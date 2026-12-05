@@ -125,6 +125,118 @@ test("opens the newly created note when the board already has notes", async ({ p
   await expect(noteDescription(page)).not.toContainText("Existing content");
 });
 
+test("tracks goal completion from checked BlockNote subtasks", async ({ page }) => {
+  await enterDemo(page);
+
+  try {
+    await createSavedNote(
+      page,
+      "Launch the first release",
+      "Coordinate the release with the team."
+    );
+    const savedStatus = await page.getByTestId("autosave-status").innerText();
+    await page.getByRole("button", { name: "Close note and return to board" }).click();
+
+    const goalCard = page.getByTestId("note-card").filter({
+      has: page.getByRole("heading", { name: "Launch the first release" }),
+    });
+    await expect(goalCard.getByTestId("note-task-progress")).toContainText("No subtasks yet");
+    await expect(goalCard.getByTestId("note-completion-status")).toHaveText("Not started");
+    await goalCard.locator("button").first().click();
+
+    const description = noteDescription(page);
+    await expect(description.locator('[data-test="dragHandleAdd"]')).toHaveCount(0);
+    await expect(description.locator('[data-test="dragHandle"]')).toHaveCount(0);
+    const taskSaveRequest = page.waitForRequest(
+      (request) =>
+        request.url().includes("/graphql") &&
+        request.postData()?.includes("UpdateNote") === true
+    );
+    await description.getByText("Coordinate the release with the team.").click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("/");
+    const blockMenu = page.getByRole("listbox", { name: "Insert a block" });
+    await expect(blockMenu.getByRole("option")).toHaveCount(7);
+    await expect(description.getByText("Quote or excerpt")).toHaveCount(0);
+    await expect(blockMenu.getByRole("group", { name: "Headings" })).toBeVisible();
+    await expect(blockMenu.getByRole("group", { name: "Lists" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Backspace");
+
+    const addGoalButton = page.getByRole("button", { name: "Add Goal" });
+    await expect(addGoalButton).toContainText("H3");
+    await addGoalButton.click();
+    await page.keyboard.type("Release milestone");
+
+    const addSubtaskButton = page.getByRole("button", { name: "Add subtask" });
+    await expect(addSubtaskButton).not.toContainText("H3");
+    await addSubtaskButton.click();
+    await page.keyboard.type("Finalize the release checklist");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Publish the release notes");
+    await expect(description.locator("h3")).toHaveCount(1);
+    const saveRequest = await taskSaveRequest;
+    const savedVariables = JSON.parse(saveRequest.postData() || "{}") as {
+      variables?: { content?: string };
+    };
+    expect(savedVariables.variables?.content).toMatch(/^### Release milestone$/m);
+    expect(savedVariables.variables?.content).toMatch(
+      /^\s*[*-]\s+\[ \]\s+Finalize the release checklist$/m
+    );
+    expect(savedVariables.variables?.content).toMatch(
+      /^\s*[*-]\s+\[ \]\s+Publish the release notes$/m
+    );
+
+    const progress = page.getByTestId("note-task-progress");
+    await expect(progress).toContainText("0 of 2 subtasks");
+    const checkboxes = description.locator(
+      '[data-content-type="checkListItem"] input[type="checkbox"]'
+    );
+    await expect(checkboxes).toHaveCount(2);
+    await checkboxes.nth(0).check();
+    await expect(progress).toContainText("1 of 2 subtasks");
+    await expect(page.getByTestId("note-completion-status")).toHaveText("In progress");
+
+    await checkboxes.nth(1).check();
+    await expect(progress).toContainText("2 of 2 subtasks");
+    await expect(page.getByTestId("note-completion-status")).toHaveText("Completed");
+    await expect(page.getByTestId("note-completion-status")).toHaveCSS(
+      "color",
+      "rgb(126, 226, 168)"
+    );
+    await expect(page.getByTestId("autosave-status")).not.toHaveText(savedStatus, {
+      timeout: 10_000,
+    });
+
+    await page.getByRole("button", { name: "Close note and return to board" }).click();
+    const boardCompletionStatus = goalCard.getByTestId("note-completion-status");
+    await expect(boardCompletionStatus).toHaveText("Completed");
+    await expect(boardCompletionStatus).toHaveCSS("color", "rgb(126, 226, 168)");
+    await expect(goalCard.getByTestId("goal-status-indicator")).toHaveCSS(
+      "background-color",
+      "rgb(67, 194, 81)"
+    );
+    await expect(goalCard.getByRole("progressbar").locator("div")).toHaveCSS(
+      "background-color",
+      "rgb(67, 194, 81)"
+    );
+    await goalCard.locator("button").first().click();
+    const reloadedDescription = noteDescription(page);
+    const reloadedCheckboxes = reloadedDescription.locator(
+      '[data-content-type="checkListItem"] input[type="checkbox"]'
+    );
+    await expect(reloadedCheckboxes).toHaveCount(2);
+    await expect(reloadedCheckboxes.nth(0)).toBeChecked();
+    await expect(reloadedCheckboxes.nth(1)).toBeChecked();
+
+    await page.getByRole("button", { name: "Add subtask" }).click();
+    await page.keyboard.press("Enter");
+    await expect(reloadedCheckboxes).toHaveCount(4);
+  } finally {
+    await deleteDemoWorkspace(page);
+  }
+});
+
 test("reorders a note from its labeled handle and persists the drop position", async ({ page }) => {
   await enterDemo(page);
 

@@ -33,6 +33,7 @@ similarity search because Prisma cannot expose `Unsupported("vector(1024)")` fie
 - `frontend/hooks/use-note-search.ts`: semantic search state, debounce, and stale-request protection.
 - `frontend/hooks/use-note-subscriptions.ts`: board-scoped realtime note updates and deletions.
 - `frontend/hooks/use-note-reordering.ts`: pointer and keyboard reorder behavior plus layout animation.
+- `frontend/lib/note-progress.ts`: preserves mixed BlockNote Markdown and derives completion from checklist items, using a preceding H3 as the title for an otherwise empty item.
 - `frontend/hooks/use-toasts.ts`: transient notification state and cleanup.
 - `frontend/lib/graphql-client.ts`: cookie-authenticated GraphQL transport, CSRF handling, share-link ticket requests, and subscription URL construction.
 - `frontend/lib/notes-api.ts` and `frontend/lib/boards-api.ts`: typed feature GraphQL operations used by hooks.
@@ -42,7 +43,7 @@ similarity search because Prisma cannot expose `Unsupported("vector(1024)")` fie
 - `frontend/components/workspace/`: workspace shell, navigation, note grid and card, editor, dialogs, and notifications.
 - `frontend/types/workspace.ts`: shared domain contracts for boards, notes, sessions, and toasts.
 
-Keep GraphQL operations in typed feature API modules and browser persistence in hooks or `lib/` modules. Hooks coordinate focused feature workflows; components receive data and callbacks through typed props, and the page remains a composition layer rather than a feature implementation.
+Keep GraphQL operations in typed feature API modules and browser persistence in hooks or `lib/` modules. Hooks coordinate focused feature workflows; components receive data and callbacks through typed props, and the page remains a composition layer rather than a feature implementation. BlockNote Markdown is the source of truth for goal subtasks and completion; preserve other Markdown blocks when parsing it.
 
 ## Backend module boundaries
 

@@ -45,6 +45,7 @@ You are an expert AI pair programmer. Always generate code following these stric
 - **Focused hooks:** Hooks should coordinate one domain workflow. Extract independent lifecycle concerns such as autosave, semantic search, realtime subscriptions, and drag interactions into focused hooks rather than growing a single feature hook.
 - **Presentational components:** Keep components focused on rendering and typed callbacks. Extract reusable or complex UI elements, such as individual note cards, instead of mixing them with grid-level interaction logic.
 - **Domain types:** Keep cross-feature contracts in `frontend/types/workspace.ts`; keep types used by only one feature next to that feature.
+- **Goal progress:** Treat BlockNote Markdown as the source of truth. H3 headings organize goal sections; checklist items are subtasks. Count non-empty checklist items and use a preceding H3 as the title for an otherwise empty item. Derive completion only when at least one subtask exists and all are checked; preserve other Markdown content when parsing.
 - **State management:** Prefer local React state and the existing API/hooks. Add a global state or caching dependency only when a clear requirement cannot be met with current patterns.
 
 ## Testing & Validation

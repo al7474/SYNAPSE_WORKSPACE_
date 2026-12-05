@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { X } from "lucide-react";
+import { NoteTaskProgress } from "@/components/workspace/note-task-progress";
 import dynamic from "next/dynamic";
 import type { Note } from "@/types/workspace";
 
@@ -72,15 +73,25 @@ export function NoteEditorPanel({
         </div>
       </div>
 
-      <Input variant="unstyled"
-        value={draftTitle}
-        onChange={(event) => onDraftTitleChange(event.target.value)}
-        placeholder="Note title"
-        disabled={!canEditBoard}
-        autoFocus
-        aria-label="Note title"
-        className="note-editor-field mb-4 h-14 min-w-0 w-full border border-border-strong px-4 text-xl font-medium text-bright outline-none placeholder:text-placeholder-muted focus:border-focus-muted sm:text-2xl"
-      />
+      <div className="mb-4">
+        <label
+          htmlFor="note-goal-title"
+          className="mb-2 block text-label uppercase tracking-label-lg text-muted-foreground"
+        >
+          Project goal
+        </label>
+        <Input variant="unstyled"
+          id="note-goal-title"
+          value={draftTitle}
+          onChange={(event) => onDraftTitleChange(event.target.value)}
+          placeholder="Describe the intended outcome"
+          disabled={!canEditBoard}
+          autoFocus
+          aria-label="Note title"
+          className="note-editor-field mb-3 h-14 min-w-0 w-full border border-border-strong px-4 text-xl font-medium text-bright outline-none placeholder:text-placeholder-muted focus:border-focus-muted sm:text-2xl"
+        />
+        <NoteTaskProgress markdown={draftContent} />
+      </div>
 
       <div
         className="note-editor-field min-h-80 min-w-0 flex-1 overflow-y-auto border border-border-strong text-sm leading-6 text-bright"

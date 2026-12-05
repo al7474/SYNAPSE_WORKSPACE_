@@ -4,6 +4,8 @@ import type { CSSProperties, KeyboardEvent, Ref } from "react";
 import { GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Heading } from "@/components/ui/heading";
+import { getNoteTaskProgress } from "@/lib/note-progress";
+import { NoteTaskProgress } from "@/components/workspace/note-task-progress";
 import type {
   DraggableAttributes,
   DraggableSyntheticListeners,
@@ -42,7 +44,17 @@ export function NoteCard({
   onReorderKeyDown,
 }: NoteCardProps) {
   const preview = (note.content || "No content yet").replace(/\s+/g, " ").trim().slice(0, 160);
-  const isIndexed = !note.embeddingPending;
+  const taskProgress = getNoteTaskProgress(note.content);
+  const goalStatus = taskProgress.isComplete
+    ? "Goal completed"
+    : taskProgress.total > 0
+      ? "Goal in progress"
+      : "Goal not started";
+  const goalStatusColor = taskProgress.isComplete
+    ? "bg-success-strong"
+    : taskProgress.total > 0
+      ? "bg-warning-text"
+      : "bg-muted-foreground";
 
   return (
     <article
@@ -72,8 +84,10 @@ export function NoteCard({
             {note.title || "Untitled"}
           </Heading>
           <span
-            className={isIndexed ? "mt-0.5 h-3 w-3 shrink-0 bg-success-strong" : "mt-0.5 h-3 w-3 shrink-0 bg-danger"}
-            aria-label={isIndexed ? "Indexed note" : "Note indexing pending"}
+            data-testid="goal-status-indicator"
+            className={`mt-0.5 h-3 w-3 shrink-0 ${goalStatusColor}`}
+            aria-label={goalStatus}
+            title={goalStatus}
           />
         </div>
 
@@ -81,13 +95,18 @@ export function NoteCard({
           {preview}
           {(note.content || "").length > 160 ? "..." : ""}
         </p>
-        <div className="mt-auto flex items-center justify-between border-t border-overlay/10 pt-3.25 text-micro uppercase tracking-label-sm text-muted-foreground">
-          <span>{note.embeddingPending ? "Index pending" : "Updated recently"}</span>
-          <span>
-            {note.semanticScore !== null && note.semanticScore !== undefined
-              ? `${(note.semanticScore * 100).toFixed(1)}%`
-              : ""}
-          </span>
+        <div className="mt-auto">
+          <NoteTaskProgress markdown={note.content} compact />
+          {note.semanticScore !== null && note.semanticScore !== undefined && (
+            <p className="mt-1 text-right text-micro text-muted-foreground">
+              {`${(note.semanticScore * 100).toFixed(1)}% match`}
+            </p>
+          )}
+          {note.embeddingPending && (
+            <p className="mt-1 text-micro uppercase tracking-label-sm text-warning-text">
+              AI indexing queued
+            </p>
+          )}
         </div>
       </Button>
 
