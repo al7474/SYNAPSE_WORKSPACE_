@@ -27,6 +27,8 @@ As you type, the app automatically saves your progress in the background every t
 ### 5. Project Goals and Subtasks
 Treat each note title as a project's goal or intended outcome. Use **Add Goal** to insert an H3 heading and **Add subtask** to insert a checkable list item. Press Enter in a checklist item to continue the subtask list. The note shows its subtask progress and becomes **Completed** automatically when it has at least one subtask and every checkbox is checked. A goal with no subtasks remains **Not started**. In the editor, type `/` for the compact block menu with headings, paragraphs, lists, and checklists; use it for additional context, requirements, code, or other details.
 
+To skip the manual setup, choose **Create from Document** in a board. Paste text or upload a `.txt`, `.md`, `.pdf`, or `.docx` file (up to 5 MB). The AI creates a note whose title summarizes the document, with each goal as an H3 section and its subtasks as checklist items. You can edit the result like any other note. If the AI service is unavailable, the original text is saved as the note instead.
+
 ### 6. Organizing Notes
 Boards group related notes. Drag note cards to arrange them within a board; the order is saved with the board and synchronized for its collaborators. New notes appear at the top. Reordering is available when the full board list is shown.
 

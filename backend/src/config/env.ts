@@ -260,7 +260,8 @@ export const env = {
   openRouterApiKey,
   openRouterApiUrl,
   embeddingModel:
-    process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/llama-nemotron-embed-vl-1b-v2:free",
+    process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3.5-embed-1b:free",
+  chatModel: process.env.OPENROUTER_CHAT_MODEL || "google/gemma-4-31b-it:free",
   embeddingDimension,
   pendingReindexIntervalMs: Number(process.env.PENDING_REINDEX_INTERVAL_MS || 15000),
   pendingReindexBatchSize: Number(process.env.PENDING_REINDEX_BATCH_SIZE || 20),

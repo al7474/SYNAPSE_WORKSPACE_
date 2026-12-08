@@ -7,6 +7,7 @@ import { useBoards } from "@/hooks/use-boards";
 import { useNotes } from "@/hooks/use-notes";
 import type { useAuthSession } from "@/hooks/use-auth-session";
 import type { useToasts } from "@/hooks/use-toasts";
+import type { NoteImportSource } from "@/lib/notes-api";
 import type { Board, SessionMode } from "@/types/workspace";
 
 type WorkspaceEntryProps = {
@@ -144,6 +145,16 @@ export default function WorkspaceEntry({
     }
   };
 
+  const handleImportNote = async (source: NoteImportSource): Promise<boolean> => {
+    const result = await notes.handleImportNote(source);
+
+    if (result) {
+      setIsNoteEditorOpen(true);
+    }
+
+    return result !== null;
+  };
+
   return (
     <>
     <WorkspaceShell
@@ -202,6 +213,7 @@ export default function WorkspaceEntry({
         canEditBoard: boards.canEditBoard,
         canReorderNotes: notes.canReorderNotes,
         isCreating: notes.isCreating,
+        isImporting: notes.isImporting,
         isNoteEditorOpen,
         selectedId: notes.selectedId,
         selectedNote: notes.selectedNote,
@@ -216,6 +228,7 @@ export default function WorkspaceEntry({
         onRemoveCollaborator: boards.handleRemoveCollaborator,
         onSelectNote: handleSelectNote,
         onCreateNote: handleCreateNote,
+        onImportNote: handleImportNote,
         onReorderNote: notes.handleReorderNote,
         onCloseNote: () => setIsNoteEditorOpen(false),
         onDraftTitleChange: notes.setDraftTitle,

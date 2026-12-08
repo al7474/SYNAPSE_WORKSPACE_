@@ -1,5 +1,5 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/embeddings";
-const MODEL = process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/llama-nemotron-embed-vl-1b-v2:free";
+const MODEL = process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3.5-embed-1b:free";
 const EMBEDDING_DIMENSION = Number(process.env.OPENROUTER_EMBEDDING_DIMENSION || 1024);
 const INPUT_TEXT = process.env.OPENROUTER_TEST_INPUT || "Hello Synapse Workspace";
 

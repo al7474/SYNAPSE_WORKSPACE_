@@ -3,6 +3,13 @@ import { GraphQLError } from "graphql";
 import type { OwnerMetadata } from "../modules/auth/auth.types.js";
 import type { NotesService } from "../modules/notes/notes.service.js";
 import type { BoardPermission, DeletedNoteEvent, Note } from "../modules/notes/notes.types.js";
+import { NoteImportInputError } from "../modules/note-import/note-import.errors.js";
+import {
+  parseNoteImportSource,
+  type NoteImportService,
+  type NoteImportSource,
+  type NoteImportSourceInput,
+} from "../modules/note-import/note-import.service.js";
 import { logger } from "../observability/logger.js";
 import type {
   SubscriptionEventName,
@@ -13,6 +20,7 @@ type SubscriptionAuthMode = "ticket" | "session";
 
 interface GraphQLContext {
   notesService: NotesService;
+  noteImportService: NoteImportService;
   sessionId: string | null;
   userEmail: string | null;
   emailVerified: boolean;
@@ -85,6 +93,24 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
     return ctx.emailVerified ? (ctx.userEmail ?? undefined) : undefined;
   }
 
+  async function publishBoardNotes(
+    ctx: GraphQLContext,
+    sessionId: string,
+    boardId: string,
+    shareToken: string | null | undefined
+  ): Promise<void> {
+    const orderedNotes = await ctx.notesService.listNotes({
+      ownerId: sessionId,
+      userEmail: verifiedUserEmail(ctx),
+      ownerMetadata: ctx.ownerMetadata,
+      boardId,
+      shareToken: shareToken ?? undefined,
+    });
+    await Promise.all(
+      orderedNotes.map((orderedNote) => pubSub.publish("NOTE_UPDATED", orderedNote))
+    );
+  }
+
   function createSubscriptionAuthorizer(
     ctx: GraphQLContext,
     boardId: string,
@@ -139,6 +165,22 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         createdAt: String!
         updatedAt: String!
         semanticScore: Float
+      }
+
+      enum NoteImportStatus {
+        ANALYZED
+        RAW_TEXT_SAVED
+      }
+
+      type NoteImportResult {
+        note: Note!
+        status: NoteImportStatus!
+      }
+
+      input NoteImportSourceInput {
+        text: String
+        fileName: String
+        fileBase64: String
       }
 
       enum BoardPermission {
@@ -196,6 +238,7 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         createShareLink(boardId: ID!, permission: BoardPermission!): String!
         revokeShareLink(boardId: ID!): Boolean!
         createNote(boardId: ID!, shareToken: String, title: String!, content: String!): Note!
+        importNoteFromSource(boardId: ID!, shareToken: String, source: NoteImportSourceInput!): NoteImportResult!
         updateNote(boardId: ID!, shareToken: String, id: ID!, title: String, content: String): Note!
         reorderNotes(boardId: ID!, shareToken: String, noteIds: [ID!]!): [Note!]!
         deleteNote(boardId: ID!, shareToken: String, id: ID!): Boolean!
@@ -310,17 +353,37 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
             ownerMetadata: ctx.ownerMetadata,
             shareToken: args.shareToken ?? undefined,
           });
-          const orderedNotes = await ctx.notesService.listNotes({
-            ownerId: sessionId,
-            userEmail: verifiedUserEmail(ctx),
-            ownerMetadata: ctx.ownerMetadata,
-            boardId: args.boardId,
-            shareToken: args.shareToken ?? undefined,
-          });
-          await Promise.all(
-            orderedNotes.map((orderedNote) => pubSub.publish("NOTE_UPDATED", orderedNote))
-          );
+          await publishBoardNotes(ctx, sessionId, args.boardId, args.shareToken);
           return note;
+        },
+        importNoteFromSource: async (_parent, args, ctx) => {
+          const sessionId = requireSessionId(ctx);
+          let source: NoteImportSource;
+
+          try {
+            source = parseNoteImportSource(args.source as NoteImportSourceInput);
+          } catch (error) {
+            if (error instanceof NoteImportInputError) {
+              throw new GraphQLError(error.message, {
+                extensions: { code: "NOTE_IMPORT_INVALID" },
+              });
+            }
+
+            throw error;
+          }
+
+          const result = await ctx.noteImportService.importNote(
+            {
+              ownerId: sessionId,
+              userEmail: verifiedUserEmail(ctx),
+              ownerMetadata: ctx.ownerMetadata,
+              boardId: args.boardId,
+              shareToken: args.shareToken ?? undefined,
+            },
+            source
+          );
+          await publishBoardNotes(ctx, sessionId, args.boardId, args.shareToken);
+          return result;
         },
         updateNote: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);

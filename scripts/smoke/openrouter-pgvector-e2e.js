@@ -1,7 +1,7 @@
 import { createConnectedClient } from "./lib/db.js";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/embeddings";
-const MODEL = process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/llama-nemotron-embed-vl-1b-v2:free";
+const MODEL = process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3.5-embed-1b:free";
 const INPUT_TEXT = process.env.OPENROUTER_TEST_INPUT || "Hello Synapse Workspace";
 const TABLE_NAME = process.env.SMOKE_TABLE_NAME || "embedding_smoke_test";
 const DEFAULT_DATABASE_URL = "postgresql://postgres@127.0.0.1:55432/synapse_test";

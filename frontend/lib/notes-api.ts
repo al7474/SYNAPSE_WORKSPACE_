@@ -126,6 +126,40 @@ export async function createBoardNote(
   return data.createNote;
 }
 
+export type NoteImportStatus = "ANALYZED" | "RAW_TEXT_SAVED";
+
+export type NoteImportSource = { text: string } | { fileName: string; fileBase64: string };
+
+export type NoteImportResult = {
+  note: Note;
+  status: NoteImportStatus;
+};
+
+export async function importBoardNoteFromSource(
+  input: BoardNotesInput & { source: NoteImportSource }
+): Promise<NoteImportResult> {
+  const data = await graphQLRequest<{ importNoteFromSource: NoteImportResult }>(
+    `
+    mutation ImportNoteFromSource($boardId: ID!, $shareToken: String, $source: NoteImportSourceInput!) {
+      importNoteFromSource(boardId: $boardId, shareToken: $shareToken, source: $source) {
+        status
+        note {
+          id
+          boardId
+          title
+          content
+          sortOrder
+          embeddingPending
+        }
+      }
+    }
+    `,
+    input
+  );
+
+  return data.importNoteFromSource;
+}
+
 export async function deleteBoardNote(
   input: BoardNotesInput & { noteId: string }
 ): Promise<boolean> {

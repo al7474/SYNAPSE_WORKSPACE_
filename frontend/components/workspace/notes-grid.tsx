@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   closestCenter,
   DndContext,
@@ -14,9 +14,11 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Button } from "@/components/ui/button";
 import { NoteCard } from "@/components/workspace/note-card";
+import { NoteImportDialog } from "@/components/workspace/note-import-dialog";
 import { useNoteReordering } from "@/hooks/use-note-reordering";
+import type { NoteImportSource } from "@/lib/notes-api";
 import type { Note, NoteReorder } from "@/types/workspace";
-import { GripVertical, Plus } from "lucide-react";
+import { FileUp, GripVertical, Plus } from "lucide-react";
 
 type NotesGridProps = {
   notes: Note[];
@@ -24,8 +26,10 @@ type NotesGridProps = {
   canEditBoard: boolean;
   canReorderNotes: boolean;
   isCreating: boolean;
+  isImporting: boolean;
   onSelectNote: (noteId: string) => void;
   onCreateNote: () => void | Promise<void>;
+  onImportNote: (source: NoteImportSource) => Promise<boolean>;
   onReorderNote: (reorder: NoteReorder) => void;
 };
 
@@ -88,11 +92,14 @@ export function NotesGrid({
   canEditBoard,
   canReorderNotes,
   isCreating,
+  isImporting,
   onSelectNote,
   onCreateNote,
+  onImportNote,
   onReorderNote,
 }: NotesGridProps) {
   const reordering = useNoteReordering({ notes, onReorderNote });
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const noteIds = useMemo(() => notes.map((note) => note.id), [notes]);
   const overIndex = notes.findIndex((note) => note.id === reordering.overNoteId);
   const dropTargetPosition = reordering.overNoteId
@@ -169,6 +176,24 @@ export function NotesGrid({
               </Button>
             )}
 
+            {!isLoading && canEditBoard && (
+              <Button
+                variant="unstyled"
+                type="button"
+                data-testid="import-note"
+                className="grid aspect-square min-h-45 place-items-center border border-dashed border-overlay/10 bg-transparent text-muted-foreground hover:border-subtle"
+                onClick={() => setIsImportOpen(true)}
+                disabled={isImporting}
+              >
+                <div className="text-center">
+                  <FileUp size={24} className="mx-auto mb-2" aria-hidden="true" />
+                  <p className="text-label uppercase tracking-label-lg">
+                    {isImporting ? "Analyzing..." : "Create from Document"}
+                  </p>
+                </div>
+              </Button>
+            )}
+
             {isLoading && (
               <p className="text-xs uppercase tracking-label-lg text-muted-foreground">
                 Loading notes...
@@ -191,6 +216,14 @@ export function NotesGrid({
           </div>
         </SortableContext>
       </div>
+
+      {isImportOpen && (
+        <NoteImportDialog
+          isImporting={isImporting}
+          onClose={() => setIsImportOpen(false)}
+          onSubmit={onImportNote}
+        />
+      )}
 
       <DragOverlay
         dropAnimation={{

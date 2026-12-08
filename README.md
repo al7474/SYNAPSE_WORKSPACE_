@@ -59,7 +59,7 @@ NEXT_PUBLIC_GRAPHQL_ENDPOINT=http://localhost:4000/graphql
 SYNAPSE_DEPLOYMENT_ENV=development
 ```
 
-These are minimal local settings; the tracked environment templates contain type placeholders such as `string` and `number`, which must not be used as literal values. Add `OPENROUTER_API_KEY` to `backend/.env` to enable live embedding requests. Without a working embedding provider, note editing remains available while indexing is pending. See [deployment configuration](docs/DEPLOYMENT.md#local-setup) for the full environment contract.
+These are minimal local settings; the tracked environment templates contain type placeholders such as `string` and `number`, which must not be used as literal values. Add `OPENROUTER_API_KEY` to `backend/.env` to enable live embedding requests and AI document analysis (**Create from Document**). Without a working embedding provider, note editing remains available while indexing is pending; without a working chat model, imports still save the original text. See [deployment configuration](docs/DEPLOYMENT.md#local-setup) for the full environment contract.
 
 Start the frontend and backend from the repository root:
 

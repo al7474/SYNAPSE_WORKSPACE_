@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createBoardNote,
   deleteBoardNote,
+  importBoardNoteFromSource,
   listBoardNotes,
   reorderBoardNotes,
+  type NoteImportResult,
+  type NoteImportSource,
 } from "@/lib/notes-api";
 import { useNoteAutosave } from "@/hooks/use-note-autosave";
 import { useNoteSearch } from "@/hooks/use-note-search";
@@ -37,6 +40,7 @@ export function useNotes({
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const search = useNoteSearch({
@@ -284,6 +288,58 @@ export function useNotes({
     sessionId,
   ]);
 
+  const handleImportNote = useCallback(
+    async (source: NoteImportSource): Promise<NoteImportResult | null> => {
+      if (!activeBoardId || !canEditBoard) {
+        return null;
+      }
+
+      setIsImporting(true);
+      onStatusChange("Analyzing document...");
+
+      try {
+        const result = await importBoardNoteFromSource({
+          boardId: activeBoardId,
+          shareToken: activeShareToken,
+          source,
+        });
+        const importedNote = result.note;
+        setNotes((previousNotes) => [
+          importedNote,
+          ...previousNotes.filter((note) => note.id !== importedNote.id),
+        ]);
+        setSelectedId(importedNote.id);
+        setDraftTitle(importedNote.title);
+        setDraftContent(importedNote.content);
+        await loadNotes();
+        onStatusChange("Note imported");
+
+        if (result.status === "ANALYZED") {
+          pushToast("success", "Note created from document");
+        } else {
+          pushToast("info", "AI analysis is unavailable; the original text was saved");
+        }
+
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to import document";
+        onStatusChange(message);
+        pushToast("error", message);
+        return null;
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [
+      activeBoardId,
+      activeShareToken,
+      canEditBoard,
+      loadNotes,
+      onStatusChange,
+      pushToast,
+    ]
+  );
+
   const handleDeleteSelected = useCallback(async () => {
     if (!selectedId || !activeBoardId || !canEditBoard) {
       return;
@@ -380,6 +436,8 @@ export function useNotes({
     loadNotes,
     runSemanticSearch: search.runSemanticSearch,
     handleCreateNote,
+    handleImportNote,
+    isImporting,
     handleDeleteSelected,
     handleReorderNote,
     resetNotes,

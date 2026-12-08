@@ -6,6 +6,7 @@ import { BoardAccessPanel } from "@/components/workspace/board-access-panel";
 import { NoteEditorPanel } from "@/components/workspace/note-editor-panel";
 import { NotesGrid } from "@/components/workspace/notes-grid";
 import type { Board, BoardCollaborator, BoardPermission, Note, NoteReorder } from "@/types/workspace";
+import type { NoteImportSource } from "@/lib/notes-api";
 
 type WorkspaceContentProps = {
   searchText: string;
@@ -21,6 +22,7 @@ type WorkspaceContentProps = {
   canEditBoard: boolean;
   canReorderNotes: boolean;
   isCreating: boolean;
+  isImporting: boolean;
   isNoteEditorOpen: boolean;
   selectedId: string;
   selectedNote: Note | null;
@@ -35,6 +37,7 @@ type WorkspaceContentProps = {
   onRemoveCollaborator: (email: string) => void | Promise<void>;
   onSelectNote: (noteId: string) => void;
   onCreateNote: () => void | Promise<void>;
+  onImportNote: (source: NoteImportSource) => Promise<boolean>;
   onReorderNote: (reorder: NoteReorder) => void;
   onCloseNote: () => void;
   onDraftTitleChange: (value: string) => void;
@@ -56,6 +59,7 @@ export function WorkspaceContent({
   canEditBoard,
   canReorderNotes,
   isCreating,
+  isImporting,
   isNoteEditorOpen,
   selectedId,
   selectedNote,
@@ -70,6 +74,7 @@ export function WorkspaceContent({
   onRemoveCollaborator,
   onSelectNote,
   onCreateNote,
+  onImportNote,
   onReorderNote,
   onCloseNote,
   onDraftTitleChange,
@@ -134,8 +139,10 @@ export function WorkspaceContent({
               canEditBoard={canEditBoard}
               canReorderNotes={canReorderNotes}
               isCreating={isCreating}
+              isImporting={isImporting}
               onSelectNote={onSelectNote}
               onCreateNote={onCreateNote}
+              onImportNote={onImportNote}
               onReorderNote={onReorderNote}
             />
           )
