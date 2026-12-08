@@ -69,7 +69,8 @@ Never place real API keys, database passwords, session tokens, or Resend credent
 | `OPENROUTER_API_URL` | No | Defaults to the official OpenRouter embeddings endpoint. HTTP is allowed only for a local development/test host; production requires HTTPS. |
 | `OPENROUTER_EMBEDDING_MODEL` | No | Defaults to the configured free embedding model. Confirm that the selected model supports the configured dimension. |
 | `OPENROUTER_EMBEDDING_DIMENSION` | No | Defaults to `1024`, which must match the PostgreSQL `vector(1024)` contract. |
-| `OPENROUTER_CHAT_MODEL` | No | Free chat model used to turn imported documents into a titled note with goals and subtasks. Defaults to `google/gemma-4-31b-it:free`. If the model is unavailable or rate-limited, the import still saves the original text. |
+| `OPENROUTER_CHAT_MODEL` | No | Free chat model used to turn imported documents into a titled note with goals and subtasks. Defaults to `google/gemma-4-31b-it:free`. |
+| `OPENROUTER_CHAT_FALLBACK_MODEL` | No | Used only when the primary chat model still fails after retries (rate limits, 5xx, timeouts). Defaults to `nvidia/nemotron-3.5-lightning:free`. If the import still fails, it saves the original text. |
 | `PENDING_EMBEDDING_ALERT_THRESHOLD` | No | Emits an operational alert when the pending index backlog reaches this count. Defaults to `50`. |
 
 ### Observability

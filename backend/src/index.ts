@@ -76,7 +76,9 @@ async function bootstrap() {
   const notesService = new NotesService(db, embeddingsService);
   const noteImportService = new NoteImportService(
     notesService,
-    new NoteAnalysisService(new OpenRouterChatClient(env.openRouterApiKey, env.chatModel))
+    new NoteAnalysisService(
+      new OpenRouterChatClient(env.openRouterApiKey, [env.chatModel, env.chatFallbackModel])
+    )
   );
   const subscriptionTickets = new SubscriptionTicketService({
     ttlMs: 45_000,

@@ -262,6 +262,8 @@ export const env = {
   embeddingModel:
     process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3.5-embed-1b:free",
   chatModel: process.env.OPENROUTER_CHAT_MODEL || "google/gemma-4-31b-it:free",
+  chatFallbackModel:
+    process.env.OPENROUTER_CHAT_FALLBACK_MODEL || "nvidia/nemotron-3.5-lightning:free",
   embeddingDimension,
   pendingReindexIntervalMs: Number(process.env.PENDING_REINDEX_INTERVAL_MS || 15000),
   pendingReindexBatchSize: Number(process.env.PENDING_REINDEX_BATCH_SIZE || 20),

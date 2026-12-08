@@ -6,6 +6,8 @@ export type ChatMessage = {
 export type OpenRouterChatOptions = {
   endpoint?: string;
   timeoutMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
   fetchImpl?: typeof fetch;
 };
 
@@ -13,21 +15,57 @@ type ChatCompletionPayload = {
   choices?: Array<{ message?: { content?: unknown } }>;
 };
 
+class ChatRequestError extends Error {
+  readonly retryable: boolean;
+
+  constructor(message: string, retryable: boolean) {
+    super(message);
+    this.name = "ChatRequestError";
+    this.retryable = retryable;
+  }
+}
+
 const DEFAULT_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_ATTEMPTS = 2;
+const DEFAULT_RETRY_DELAY_MS = 1_000;
+
+function isRetryableFailure(error: unknown): boolean {
+  if (error instanceof ChatRequestError) {
+    return error.retryable;
+  }
+
+  return error instanceof TypeError || (error instanceof Error && error.name === "AbortError");
+}
+
+function waitForRetry(delayMs: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
 
 export class OpenRouterChatClient {
   private readonly endpoint: string;
+  private readonly models: string[];
   private readonly timeoutMs: number;
+  private readonly maxAttempts: number;
+  private readonly retryDelayMs: number;
   private readonly fetchImpl: typeof fetch;
 
+  /** Models are tried in order; the first one is primary and the rest are fallbacks. */
   constructor(
     private readonly apiKey: string,
-    private readonly model: string,
+    models: string[],
     options: OpenRouterChatOptions = {}
   ) {
+    this.models = [...new Set(models.map((model) => model.trim()).filter((model) => model.length > 0))];
+
+    if (this.models.length === 0) {
+      throw new Error("At least one chat model is required");
+    }
+
     this.endpoint = options.endpoint ?? DEFAULT_ENDPOINT;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    this.retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -40,6 +78,28 @@ export class OpenRouterChatClient {
       throw new Error("OPENROUTER_API_KEY is not configured");
     }
 
+    let lastError: unknown = new Error("No chat model produced a response");
+
+    for (const model of this.models) {
+      for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+        try {
+          return await this.requestCompletion(model, messages);
+        } catch (error) {
+          lastError = error;
+
+          if (!isRetryableFailure(error) || attempt === this.maxAttempts) {
+            break;
+          }
+
+          await waitForRetry(this.retryDelayMs * 2 ** (attempt - 1));
+        }
+      }
+    }
+
+    throw lastError;
+  }
+
+  private async requestCompletion(model: string, messages: ChatMessage[]): Promise<string> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -50,25 +110,31 @@ export class OpenRouterChatClient {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({ model: this.model, messages, temperature: 0.2 }),
+        body: JSON.stringify({ model, messages, temperature: 0.2 }),
         signal: controller.signal,
       });
 
       if (!response.ok) {
-        throw new Error(`OpenRouter chat request failed with status ${response.status}`);
+        throw new ChatRequestError(
+          `OpenRouter chat request failed with status ${response.status}`,
+          response.status === 429 || response.status >= 500
+        );
       }
 
       const payload = (await response.json()) as ChatCompletionPayload;
       const content = payload.choices?.[0]?.message?.content;
 
       if (typeof content !== "string" || content.trim().length === 0) {
-        throw new Error("Invalid chat completion payload from OpenRouter");
+        throw new ChatRequestError("Invalid chat completion payload from OpenRouter", false);
       }
 
       return content;
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error(`OpenRouter chat request timed out after ${this.timeoutMs}ms`);
+        throw new ChatRequestError(
+          `OpenRouter chat request timed out after ${this.timeoutMs}ms`,
+          true
+        );
       }
 
       throw error;

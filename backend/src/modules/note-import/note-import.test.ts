@@ -3,7 +3,8 @@ import test from "node:test";
 import type { NotesService } from "../notes/notes.service.js";
 import type { Note } from "../notes/notes.types.js";
 import { buildNoteMarkdown, NoteAnalysisService, parseAnalysisResponse } from "./note-analysis.js";
-import type { OpenRouterChatClient } from "./openrouter-chat.client.js";
+import { OpenRouterChatClient } from "./openrouter-chat.client.js";
+import type { ChatMessage } from "./openrouter-chat.client.js";
 import {
   NoteImportService,
   parseNoteImportSource,
@@ -138,4 +139,43 @@ test("validates the import source at the transport boundary", () => {
     /encoding is invalid/
   );
   assert.deepEqual(parseNoteImportSource({ fileName: "a.txt", fileBase64: "YQ==" }).kind, "file");
+});
+
+function chatResponse(content: string): Response {
+  return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+}
+
+test("retries a rate-limited chat request on the same model before succeeding", async () => {
+  const requestedModels: string[] = [];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    requestedModels.push(JSON.parse(String(init?.body)).model);
+
+    return requestedModels.length === 1
+      ? new Response("{}", { status: 429 })
+      : chatResponse('{"ok":true}');
+  };
+  const client = new OpenRouterChatClient("test-key", ["primary/model", "backup/model"], {
+    fetchImpl,
+    retryDelayMs: 0,
+  });
+
+  assert.equal(await client.complete([{ role: "user", content: "hi" }] as ChatMessage[]), '{"ok":true}');
+  assert.deepEqual(requestedModels, ["primary/model", "primary/model"]);
+});
+
+test("falls back to the next chat model when the primary keeps failing", async () => {
+  const requestedModels: string[] = [];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const model = JSON.parse(String(init?.body)).model;
+    requestedModels.push(model);
+
+    return model === "primary/model" ? new Response("{}", { status: 429 }) : chatResponse("done");
+  };
+  const client = new OpenRouterChatClient("test-key", ["primary/model", "backup/model"], {
+    fetchImpl,
+    retryDelayMs: 0,
+  });
+
+  assert.equal(await client.complete([{ role: "user", content: "hi" }] as ChatMessage[]), "done");
+  assert.deepEqual(requestedModels, ["primary/model", "primary/model", "backup/model"]);
 });
