@@ -103,6 +103,22 @@ environment variables are required; see
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#remote-mcp-oauth) for the optional
 tuning variables and hosting notes.
 
+### First connection and troubleshooting
+
+- **Cold starts:** the production backend runs on Render's free tier, which
+  spins down after inactivity. The first connection after a pause can take a
+  long time, and VS Code may report that the server failed to start. Open
+  `https://synapse-workspace.onrender.com/readyz` in a browser, wait until it
+  returns `"status":"ready"`, then restart the server.
+- **Start or restart the server:** run `MCP: List Servers` from the Command
+  Palette, select `synapse-production`, and choose **Start** or **Restart**.
+- **Trust prompt dismissed:** run `MCP: Reset Trust`, then start the server
+  again so VS Code asks for permission.
+- **Viewing errors:** in `MCP: List Servers`, select the server and choose
+  **Show Output**.
+- **Browser authorization fails:** start again from `MCP: List Servers`. Each
+  attempt creates a new authorization request.
+
 ## Local stdio server
 
 The local server allows Copilot to read, search, create, and update notes
@@ -112,9 +128,23 @@ package itself.
 
 ### Requirements
 
-- The Synapse backend must be running at `http://localhost:4000` locally, or
-  provide the deployed GraphQL URL when VS Code prompts for it.
-- The MCP server needs an authenticated Synapse session token.
+- Dependencies installed with `pnpm install`.
+- For a local backend, start it first (for example with `pnpm run dev`, which
+  serves GraphQL at `http://localhost:4000/graphql`).
+- An authenticated Synapse session token (see below).
+
+### Starting the server from VS Code
+
+The `synapse` entry in [.vscode/mcp.json](.vscode/mcp.json) runs
+`pnpm --silent --filter @synapse/mcp dev`. Start it with `MCP: List Servers`,
+select `synapse`, and choose **Start**. VS Code then prompts for:
+
+1. `Synapse GraphQL URL`: defaults to `http://localhost:4000/graphql`. Enter a
+   deployed URL to target another backend.
+2. `Value of the synapse_auth_session cookie`: a password prompt.
+
+The `--silent` flag keeps pnpm from writing to stdout, because any extra output
+would corrupt the MCP stdio protocol.
 
 ### Getting a session token
 
