@@ -5,6 +5,7 @@ import { DeleteDemoWorkspaceDialog } from "@/components/workspace/delete-demo-wo
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
 import { useBoards } from "@/hooks/use-boards";
 import { useNotes } from "@/hooks/use-notes";
+import { useSearchSummary } from "@/hooks/use-search-summary";
 import type { useAuthSession } from "@/hooks/use-auth-session";
 import type { useToasts } from "@/hooks/use-toasts";
 import type { NoteImportSource } from "@/lib/notes-api";
@@ -49,6 +50,12 @@ export default function WorkspaceEntry({
     canEditBoard: boards.canEditBoard,
     onStatusChange,
     pushToast,
+  });
+
+  const searchSummary = useSearchSummary({
+    activeBoardId: boards.activeBoardId,
+    activeShareToken: boards.activeShareToken,
+    query: notes.searchText,
   });
 
   const handleLogout = () => {
@@ -173,6 +180,11 @@ export default function WorkspaceEntry({
         isSidebarOpen,
         onToggleSidebar: () => setIsSidebarOpen((isOpen) => !isOpen),
         onLogout: handleLogout,
+      }}
+      searchSummary={{
+        state: searchSummary.state,
+        canRequest: notes.searchText.trim().length >= 3 && (notes.semanticResults?.length ?? 0) > 0,
+        onRequest: () => void searchSummary.requestSummary(),
       }}
       sidebar={{
         boards: boards.boards,

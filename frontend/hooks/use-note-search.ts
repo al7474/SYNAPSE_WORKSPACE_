@@ -16,7 +16,7 @@ export function useNoteSearch({
   onStatusChange,
 }: UseNoteSearchOptions) {
   const [searchText, setSearchText] = useState("");
-  const [minSimilarity, setMinSimilarity] = useState(0.62);
+  const [minSimilarity, setMinSimilarity] = useState(0.5);
   const [isManualSearching, setIsManualSearching] = useState(false);
   const [semanticResults, setSemanticResults] = useState<Note[] | null>(null);
   const autoSearchDebounceRef = useRef<number | null>(null);

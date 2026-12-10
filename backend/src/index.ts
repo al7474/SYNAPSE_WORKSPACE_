@@ -18,6 +18,7 @@ import { NotesService } from "./modules/notes/notes.service.js";
 import { OpenRouterChatClient } from "./modules/note-import/openrouter-chat.client.js";
 import { NoteAnalysisService } from "./modules/note-import/note-analysis.js";
 import { NoteImportService } from "./modules/note-import/note-import.service.js";
+import { NoteSearchSummaryService } from "./modules/notes/note-search-summary.service.js";
 import { SubscriptionTicketService } from "./modules/subscriptions/subscription-ticket.service.js";
 import type { Note, DeletedNoteEvent } from "./modules/notes/notes.types.js";
 import { McpOAuthService } from "./modules/mcp/oauth.service.js";
@@ -74,12 +75,15 @@ async function bootstrap() {
     isProduction: env.isProduction,
   });
   const notesService = new NotesService(db, embeddingsService);
+  const openRouterChatClient = new OpenRouterChatClient(env.openRouterApiKey, [
+    env.chatModel,
+    env.chatFallbackModel,
+  ]);
   const noteImportService = new NoteImportService(
     notesService,
-    new NoteAnalysisService(
-      new OpenRouterChatClient(env.openRouterApiKey, [env.chatModel, env.chatFallbackModel])
-    )
+    new NoteAnalysisService(openRouterChatClient)
   );
+  const noteSearchSummaryService = new NoteSearchSummaryService(notesService, openRouterChatClient);
   const subscriptionTickets = new SubscriptionTicketService({
     ttlMs: 45_000,
     maxPendingTickets: 10_000,
@@ -122,6 +126,7 @@ async function bootstrap() {
         return {
           notesService,
           noteImportService,
+          noteSearchSummaryService,
           sessionId: authSession?.user.id ?? null,
           userEmail: authSession?.user.email ?? null,
           emailVerified: Boolean(authSession?.user.emailVerifiedAt),
@@ -144,6 +149,7 @@ async function bootstrap() {
         return {
           notesService,
           noteImportService,
+          noteSearchSummaryService,
           sessionId: guestSession?.ownerId ?? null,
           userEmail: null as string | null,
           emailVerified: false,
@@ -158,6 +164,7 @@ async function bootstrap() {
       return {
         notesService,
         noteImportService,
+        noteSearchSummaryService,
         sessionId: null,
         userEmail: null as string | null,
         emailVerified: false,

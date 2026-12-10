@@ -104,6 +104,38 @@ export async function searchBoardNotes(input: BoardNotesInput & {
   return data.semanticSearch;
 }
 
+export type SearchSummaryResult = {
+  summary: string | null;
+  sourceNotes: Note[];
+};
+
+export async function searchBoardSummary(input: BoardNotesInput & {
+  query: string;
+  limit: number;
+}): Promise<SearchSummaryResult> {
+  const data = await graphQLRequest<{ searchSummary: SearchSummaryResult }>(
+    `
+    query SearchSummary($boardId: ID!, $shareToken: String, $query: String!, $limit: Int) {
+      searchSummary(boardId: $boardId, shareToken: $shareToken, query: $query, limit: $limit) {
+        summary
+        sourceNotes {
+          id
+          boardId
+          title
+          content
+          sortOrder
+          embeddingPending
+          semanticScore
+        }
+      }
+    }
+    `,
+    input
+  );
+
+  return data.searchSummary;
+}
+
 export async function createBoardNote(
   input: BoardNotesInput & { title: string; content: string }
 ): Promise<Note> {

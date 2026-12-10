@@ -5,6 +5,7 @@ import { Search } from "lucide-react";
 import type { ComponentProps } from "react";
 import { EmailVerificationBanner } from "@/components/auth/email-verification-banner";
 import { DeleteNoteDialog } from "@/components/workspace/delete-note-dialog";
+import { SearchSummaryPanel } from "@/components/workspace/search-summary-panel";
 import { ToastViewport } from "@/components/workspace/toast-viewport";
 import { WorkspaceContent } from "@/components/workspace/workspace-content";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
@@ -15,11 +16,12 @@ type WorkspaceShellProps = {
   header: ComponentProps<typeof WorkspaceHeader>;
   sidebar: ComponentProps<typeof WorkspaceSidebar>;
   content: ComponentProps<typeof WorkspaceContent>;
+  searchSummary: ComponentProps<typeof SearchSummaryPanel>;
   deleteDialog: ComponentProps<typeof DeleteNoteDialog>;
   toasts: ComponentProps<typeof ToastViewport>["toasts"];
 };
 
-export function WorkspaceShell({ emailVerification, header, sidebar, content, deleteDialog, toasts }: WorkspaceShellProps) {
+export function WorkspaceShell({ emailVerification, header, sidebar, content, searchSummary, deleteDialog, toasts }: WorkspaceShellProps) {
   return (
     <main className="flex h-dvh min-h-0 min-w-0 flex-col overflow-hidden bg-background font-mono text-foreground">
       <WorkspaceHeader {...header} />
@@ -36,6 +38,7 @@ export function WorkspaceShell({ emailVerification, header, sidebar, content, de
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
+        <SearchSummaryPanel {...searchSummary} />
       </div>
 
       <div className="relative flex min-h-0 min-w-0 flex-1">

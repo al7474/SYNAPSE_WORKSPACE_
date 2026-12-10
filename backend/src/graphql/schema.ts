@@ -4,6 +4,7 @@ import type { OwnerMetadata } from "../modules/auth/auth.types.js";
 import type { NotesService } from "../modules/notes/notes.service.js";
 import type { BoardPermission, DeletedNoteEvent, Note } from "../modules/notes/notes.types.js";
 import { NoteImportInputError } from "../modules/note-import/note-import.errors.js";
+import type { NoteSearchSummaryService } from "../modules/notes/note-search-summary.service.js";
 import {
   parseNoteImportSource,
   type NoteImportService,
@@ -21,6 +22,7 @@ type SubscriptionAuthMode = "ticket" | "session";
 interface GraphQLContext {
   notesService: NotesService;
   noteImportService: NoteImportService;
+  noteSearchSummaryService: NoteSearchSummaryService;
   sessionId: string | null;
   userEmail: string | null;
   emailVerified: boolean;
@@ -227,6 +229,12 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         accessSharedBoard(token: String!): SharedBoardAccess!
         listNotes(boardId: ID!, shareToken: String): [Note!]!
         semanticSearch(boardId: ID!, shareToken: String, query: String!, limit: Int, minSimilarity: Float): [Note!]!
+        searchSummary(boardId: ID!, shareToken: String, query: String!, limit: Int): SearchSummary!
+      }
+
+      type SearchSummary {
+        summary: String
+        sourceNotes: [Note!]!
       }
 
       type Mutation {
@@ -296,6 +304,18 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
             userEmail: verifiedUserEmail(ctx),
             ownerMetadata: ctx.ownerMetadata,
             shareToken: args.shareToken ?? undefined,
+          });
+        },
+        searchSummary: async (_parent, args, ctx) => {
+          const sessionId = requireSessionId(ctx);
+          return ctx.noteSearchSummaryService.summarize({
+            ownerId: sessionId,
+            userEmail: verifiedUserEmail(ctx),
+            ownerMetadata: ctx.ownerMetadata,
+            boardId: args.boardId,
+            shareToken: args.shareToken ?? undefined,
+            query: args.query,
+            limit: args.limit ?? undefined,
           });
         },
       },
