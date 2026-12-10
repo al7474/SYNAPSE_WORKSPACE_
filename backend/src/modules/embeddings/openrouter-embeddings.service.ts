@@ -64,7 +64,7 @@ export class OpenRouterEmbeddingsService {
 
   constructor(
     private readonly apiKey: string,
-    private readonly model: string,
+    readonly model: string,
     private readonly expectedDimension: number,
     options: OpenRouterEmbeddingsOptions = {}
   ) {

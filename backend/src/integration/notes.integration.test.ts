@@ -220,6 +220,43 @@ test("does not overwrite content edited while a pending embedding is generated",
   }
 });
 
+test("reindexes notes embedded by another model without changing updated_at", async () => {
+  const ownerId = `ci-model-owner-${process.pid}-${Date.now()}`;
+  const notes = createNotesService(async () => createEmbeddingResponse());
+  const board = await notes.createBoard(ownerId, "CI embedding model board", legacyOwnerMetadata);
+  const staleNote = await db.note.create({
+    data: {
+      ownerId,
+      ownerKind: "legacy",
+      boardId: BigInt(board.id),
+      title: "Embedded before the model change",
+      content: "Vector produced by a previous model",
+      embeddingPending: false,
+      embeddingModel: "previous-embedding-model",
+    },
+  });
+  const originalUpdatedAt = staleNote.updatedAt;
+
+  try {
+    const reindexed = await notes.reindexPendingEmbeddingsForBoard(
+      ownerId,
+      undefined,
+      board.id,
+      undefined,
+      20,
+      legacyOwnerMetadata
+    );
+    const current = await db.note.findUniqueOrThrow({ where: { id: staleNote.id } });
+
+    assert.equal(reindexed.length, 1);
+    assert.equal(current.embeddingModel, "ci-mock-embedding-model");
+    assert.equal(current.embeddingPending, false);
+    assert.equal(current.updatedAt.getTime(), originalUpdatedAt.getTime());
+  } finally {
+    await deleteBoard(board.id);
+  }
+});
+
 function embeddedInputOf(body: BodyInit | null | undefined): string {
   return (JSON.parse(String(body)) as { input: string }).input;
 }

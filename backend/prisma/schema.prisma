@@ -16,6 +16,7 @@ model Note {
   sortOrder           Int                    @default(0) @map("sort_order")
   embedding           Unsupported("vector(1024)")?
   embeddingPending    Boolean                @default(false) @map("embedding_pending")
+  embeddingModel      String?                @map("embedding_model") @db.Text
   createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime               @default(now()) @map("updated_at") @db.Timestamptz(6)
   ownerId             String                 @map("owner_id") @db.Text

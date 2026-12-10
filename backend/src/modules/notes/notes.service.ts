@@ -68,6 +68,16 @@ export class NotesService {
     return `[${vector.join(",")}]`;
   }
 
+  private reindexCandidatesWhere(): Prisma.NoteWhereInput {
+    return {
+      OR: [
+        { embeddingPending: true },
+        { embeddingModel: null },
+        { embeddingModel: { not: this.embeddingsService.model } },
+      ],
+    };
+  }
+
   private async buildEmbedding(embeddingText: string): Promise<{ vectorLiteral: string | null; pending: boolean }> {
     try {
       const embedding = await this.embeddingsService.generateEmbedding(embeddingText);
@@ -887,7 +897,7 @@ export class NotesService {
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const boardValue = this.parseId(boardId, "Board");
     const pending = await this.db.note.findMany({
-      where: { boardId: boardValue, embeddingPending: true },
+      where: { boardId: boardValue, ...this.reindexCandidatesWhere() },
       orderBy: { updatedAt: "asc" },
       take: safeLimit,
       select: { id: true, title: true, content: true },
@@ -920,7 +930,7 @@ export class NotesService {
   async reindexPendingEmbeddings(limit = 20): Promise<Note[]> {
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const pending = await this.db.note.findMany({
-      where: { embeddingPending: true },
+      where: this.reindexCandidatesWhere(),
       orderBy: { updatedAt: "asc" },
       take: safeLimit,
       select: { id: true, boardId: true, title: true, content: true },
@@ -961,7 +971,8 @@ export class NotesService {
   ): Promise<void> {
     await client.$executeRaw(Prisma.sql`
       UPDATE "notes"
-      SET "embedding" = ${vectorLiteral}::vector
+      SET "embedding" = ${vectorLiteral}::vector,
+          "embedding_model" = ${this.embeddingsService.model}
       WHERE "id" = ${noteId}
     `);
   }
@@ -976,8 +987,8 @@ export class NotesService {
     const updatedCount = await this.db.$executeRaw(Prisma.sql`
       UPDATE "notes"
       SET "embedding" = ${vectorLiteral}::vector,
-          "embedding_pending" = FALSE,
-          "updated_at" = CURRENT_TIMESTAMP
+          "embedding_model" = ${this.embeddingsService.model},
+          "embedding_pending" = FALSE
       WHERE "id" = ${noteId}
         AND "board_id" = ${boardId}
         AND "title" = ${expectedTitle}
