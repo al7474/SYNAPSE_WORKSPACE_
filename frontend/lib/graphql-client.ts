@@ -1,4 +1,4 @@
-import { GRAPHQL_ENDPOINT } from "./graphql-endpoint";
+import { BACKEND_API_BASE, GRAPHQL_ENDPOINT } from "./graphql-endpoint";
 
 let csrfToken: string | null = null;
 let csrfRequest: Promise<string> | null = null;
@@ -18,7 +18,7 @@ async function getCsrfToken(): Promise<string> {
   }
 
   if (!csrfRequest) {
-    const csrfEndpoint = new URL("/auth/csrf", GRAPHQL_ENDPOINT).toString();
+    const csrfEndpoint = `${BACKEND_API_BASE}/auth/csrf`;
 
     csrfRequest = fetch(csrfEndpoint, {
       method: "GET",

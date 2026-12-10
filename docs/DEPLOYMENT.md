@@ -159,10 +159,13 @@ early-stage OAuth deployment and monitor `mcp_access_tokens` /
 
 | Variable | Required | Rule |
 | --- | --- | --- |
-| `NEXT_PUBLIC_GRAPHQL_ENDPOINT` | Yes | Build-time public URL ending in `/graphql`. Production builds must use the deployed backend and must not use `localhost`. |
+| `NEXT_PUBLIC_GRAPHQL_ENDPOINT` | Yes | Build-time public URL ending in `/graphql`. Production builds must not use `localhost`. Use `https://<frontend-origin>/backend/graphql` to route browser requests through the same-origin proxy (recommended, so session and CSRF cookies are first-party). Use the backend URL directly only when the frontend and backend share a site. |
+| `BACKEND_ORIGIN` | Required with the `/backend` prefix | Server-side only (no `NEXT_PUBLIC_`). Origin of the backend, for example `https://api.example.com`, used by the rewrites for `/backend/graphql`, `/backend/readyz` and `/backend/auth/*`. Must be HTTPS in production. |
 | `SYNAPSE_DEPLOYMENT_ENV` | No | Set to `production` for non-Vercel production builds. Vercel uses `VERCEL_ENV` automatically. Local builds use `development`. |
 
 Because this variable is embedded in the browser bundle, changing it requires a new frontend build and deployment.
+
+With the `/backend` prefix, the browser only talks to the frontend origin: `/backend/*` is rewritten to `BACKEND_ORIGIN`. Cookies set by the backend then belong to the frontend domain, which avoids third-party cookie blocking. The backend `FRONTEND_ORIGIN` still must match the frontend origin.
 
 ## Production checklist
 
@@ -305,7 +308,8 @@ Configure the hosting provider's health check to use `/healthz`. Use `/readyz` f
 ### Vercel
 
 - Set `NEXT_PUBLIC_GRAPHQL_ENDPOINT` separately for Preview and Production.
-- Use the public backend URL, not an internal Render hostname, in the browser bundle.
+- With the same-origin proxy, set `NEXT_PUBLIC_GRAPHQL_ENDPOINT=https://<frontend-origin>/backend/graphql` and `BACKEND_ORIGIN=https://<backend-origin>` (server-side only) for each environment.
+- Use the public backend URL, not an internal Render hostname, in the browser bundle or in `BACKEND_ORIGIN`.
 - A frontend preview should use a matching backend CORS origin if authentication is tested there.
 
 ### Render

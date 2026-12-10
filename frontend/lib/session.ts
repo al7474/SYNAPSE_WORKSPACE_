@@ -1,5 +1,5 @@
 import type { SessionMode, SessionState } from "@/types/workspace";
-import { GRAPHQL_ENDPOINT } from "./graphql-endpoint";
+import { BACKEND_API_BASE } from "./graphql-endpoint";
 const LEGACY_SESSION_ID_KEY = "synapse_session_id";
 const LEGACY_SESSION_MODE_KEY = "synapse_session_mode";
 const LEGACY_USER_EMAIL_KEY = "synapse_user_email";
@@ -52,8 +52,7 @@ let csrfRequest: Promise<string> | null = null;
 const SESSION_RESTORE_TIMEOUT_MS = 15_000;
 
 function getBackendOrigin(): string {
-  const baseUrl = typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
-  return new URL(GRAPHQL_ENDPOINT, baseUrl).origin;
+  return BACKEND_API_BASE;
 }
 
 function getGuestSessionEndpoint(): string {

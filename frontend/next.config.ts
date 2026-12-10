@@ -30,7 +30,7 @@ function validateGraphqlEndpointForBuild(): void {
 
   if (
     (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") ||
-    normalizedPath !== "/graphql" ||
+    !/^(\/backend)?\/graphql$/.test(normalizedPath) ||
     endpoint.search ||
     endpoint.hash
   ) {
@@ -53,7 +53,47 @@ function validateGraphqlEndpointForBuild(): void {
   }
 }
 
+function resolveBackendProxyOrigin(): string | null {
+  const endpointPath = new URL(process.env.NEXT_PUBLIC_GRAPHQL_ENDPOINT?.trim() || "http://localhost/graphql").pathname;
+
+  if (!endpointPath.startsWith("/backend/")) {
+    return null;
+  }
+
+  const rawBackendOrigin = process.env.BACKEND_ORIGIN?.trim();
+
+  if (!rawBackendOrigin) {
+    throw new Error(
+      "BACKEND_ORIGIN is required when NEXT_PUBLIC_GRAPHQL_ENDPOINT uses the /backend proxy prefix"
+    );
+  }
+
+  let backendUrl: URL;
+
+  try {
+    backendUrl = new URL(rawBackendOrigin);
+  } catch {
+    throw new Error("BACKEND_ORIGIN must be an absolute URL");
+  }
+
+  if (backendUrl.protocol !== "http:" && backendUrl.protocol !== "https:") {
+    throw new Error("BACKEND_ORIGIN must use HTTP or HTTPS");
+  }
+
+  if (backendUrl.pathname !== "/" || backendUrl.search || backendUrl.hash) {
+    throw new Error("BACKEND_ORIGIN must be an origin without path, query or hash");
+  }
+
+  if (process.env.VERCEL_ENV?.trim() === "production" && backendUrl.protocol !== "https:") {
+    throw new Error("Production BACKEND_ORIGIN must use HTTPS");
+  }
+
+  return backendUrl.origin;
+}
+
 validateGraphqlEndpointForBuild();
+
+const backendProxyOrigin = resolveBackendProxyOrigin();
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -67,6 +107,17 @@ const nextConfig: NextConfig = {
         source: "/auth/:path*",
         headers: noCacheHeaders,
       },
+    ];
+  },
+  async rewrites() {
+    if (!backendProxyOrigin) {
+      return [];
+    }
+
+    return [
+      { source: "/backend/graphql", destination: `${backendProxyOrigin}/graphql` },
+      { source: "/backend/readyz", destination: `${backendProxyOrigin}/readyz` },
+      { source: "/backend/auth/:path*", destination: `${backendProxyOrigin}/auth/:path*` },
     ];
   },
 };

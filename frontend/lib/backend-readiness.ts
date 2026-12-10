@@ -1,4 +1,4 @@
-import { GRAPHQL_ENDPOINT } from "./graphql-endpoint";
+import { BACKEND_API_BASE } from "./graphql-endpoint";
 
 export const READINESS_POLL_MESSAGE =
   "The demo server is waking up. This usually takes up to 30 seconds on the free hosting tier.";
@@ -12,7 +12,7 @@ export type ReadinessPollOptions = {
 };
 
 function getBackendOrigin(): string {
-  return new URL(GRAPHQL_ENDPOINT).origin;
+  return BACKEND_API_BASE;
 }
 
 function wait(delayMs: number, signal: AbortSignal): Promise<void> {
