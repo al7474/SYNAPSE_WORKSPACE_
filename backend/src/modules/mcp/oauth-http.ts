@@ -1,5 +1,8 @@
+import crypto from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { AuthService, normalizeEmail } from "../auth/auth.service.js";
+import type { AuthUser } from "../auth/auth.types.js";
+import { readCookieValue } from "../auth/csrf.service.js";
 import {
   readAuthSessionToken,
   serializeAuthSessionCookie,
@@ -39,6 +42,11 @@ export interface McpOAuthHttpDependencies {
 }
 
 const AUTHORIZE_WINDOW_MS = 15 * 60 * 1000;
+const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+const OAUTH_FORM_COOKIE_NAME = "synapse_oauth_form";
+const OAUTH_FORM_TTL_SECONDS = 15 * 60;
+
+type AuthorizationCodeParams = Parameters<McpOAuthService["createAuthorizationCode"]>[1];
 
 function sendJson(response: ServerResponse, statusCode: number, payload: unknown): void {
   response.statusCode = statusCode;
@@ -64,6 +72,12 @@ function sendHtml(response: ServerResponse, statusCode: number, html: string): v
   response.end(html);
 }
 
+function appendSetCookie(response: ServerResponse, cookie: string): void {
+  const existing = response.getHeader("Set-Cookie");
+  const previous = existing === undefined ? [] : Array.isArray(existing) ? existing.map(String) : [String(existing)];
+  response.setHeader("Set-Cookie", [...previous, cookie]);
+}
+
 function setAuthSessionCookie(
   response: ServerResponse,
   token: string,
@@ -71,10 +85,75 @@ function setAuthSessionCookie(
   isProduction: boolean
 ): void {
   const maxAgeSeconds = Math.max(1, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
-  response.setHeader(
-    "Set-Cookie",
-    serializeAuthSessionCookie(token, maxAgeSeconds, isProduction)
+  appendSetCookie(response, serializeAuthSessionCookie(token, maxAgeSeconds, isProduction));
+}
+
+/**
+ * Issues a per-page form token (double-submit): the HttpOnly cookie is scoped to the OAuth
+ * authorization path, and the same value must be posted back in the form. Cross-site forms cannot
+ * read the cookie, so they cannot forge a valid submission.
+ */
+function issueOAuthFormToken(response: ServerResponse, isProduction: boolean): string {
+  const token = crypto.randomBytes(32).toString("base64url");
+  const secureAttribute = isProduction ? "; Secure" : "";
+  appendSetCookie(
+    response,
+    `${OAUTH_FORM_COOKIE_NAME}=${token}; Max-Age=${OAUTH_FORM_TTL_SECONDS}; Path=/oauth; HttpOnly; SameSite=Lax${secureAttribute}`
   );
+  return token;
+}
+
+function isOAuthFormTokenValid(request: Request, submittedToken: string): boolean {
+  const cookieToken = readCookieValue(request.headers.get("cookie"), OAUTH_FORM_COOKIE_NAME);
+
+  if (!cookieToken || !submittedToken) {
+    return false;
+  }
+
+  const cookieBytes = Buffer.from(cookieToken);
+  const submittedBytes = Buffer.from(submittedToken);
+
+  return (
+    cookieBytes.length === submittedBytes.length &&
+    crypto.timingSafeEqual(cookieBytes, submittedBytes)
+  );
+}
+
+function redirectWithOAuthError(
+  response: ServerResponse,
+  redirectUri: string,
+  error: string,
+  state?: string
+): void {
+  const redirectUrl = new URL(redirectUri);
+  redirectUrl.searchParams.set("error", error);
+
+  if (state) {
+    redirectUrl.searchParams.set("state", state);
+  }
+
+  response.statusCode = 302;
+  response.setHeader("Location", redirectUrl.toString());
+  response.end();
+}
+
+async function issueCodeAndRedirect(
+  response: ServerResponse,
+  dependencies: McpOAuthHttpDependencies,
+  user: AuthUser,
+  params: AuthorizationCodeParams
+): Promise<void> {
+  const issued = await dependencies.oauthService.createAuthorizationCode(user, params);
+  const redirectUrl = new URL(issued.redirectUri);
+  redirectUrl.searchParams.set("code", issued.code);
+
+  if (issued.state) {
+    redirectUrl.searchParams.set("state", issued.state);
+  }
+
+  response.statusCode = 302;
+  response.setHeader("Location", redirectUrl.toString());
+  response.end();
 }
 
 function escapeHtml(value: string): string {
@@ -206,29 +285,7 @@ async function allowRateLimitedRequest(
   return true;
 }
 
-function renderLoginPage(params: {
-  fields: Record<string, string>;
-  scopes: McpScope[];
-  clientName: string | null;
-  error?: string;
-}): string {
-  const hiddenInputs = Object.entries(params.fields)
-    .filter(([, value]) => value !== undefined && value !== "")
-    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}" />`)
-    .join("\n      ");
-  const scopeList = params.scopes.map((scope) => `<li><code>${escapeHtml(scope)}</code></li>`).join("");
-  const errorBlock = params.error
-    ? `<p class="error" role="alert">${escapeHtml(params.error)}</p>`
-    : "";
-  const clientLabel = params.clientName ? escapeHtml(params.clientName) : "an MCP client";
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sign in to Synapse</title>
-<style>
+const OAUTH_PAGE_STYLES = `
   body { font-family: system-ui, sans-serif; background: #0b0d12; color: #e6e8eb; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
   main { background: #14171d; border-radius: 12px; padding: 32px; width: 340px; box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
   h1 { font-size: 1.15rem; margin: 0 0 4px; }
@@ -236,27 +293,91 @@ function renderLoginPage(params: {
   label { display: block; font-size: 0.85rem; margin-bottom: 6px; color: #cbd0d6; }
   input[type="email"], input[type="password"] { width: 100%; box-sizing: border-box; padding: 10px 12px; margin-bottom: 14px; border-radius: 8px; border: 1px solid #2a2f3a; background: #0f1116; color: #e6e8eb; }
   button { width: 100%; padding: 10px 12px; border-radius: 8px; border: none; background: #4f7cff; color: white; font-weight: 600; cursor: pointer; }
+  .actions { display: flex; gap: 8px; }
+  .actions button.secondary { background: #2a2f3a; color: #e6e8eb; }
   ul { margin: 0 0 20px; padding-left: 18px; color: #9aa1ac; font-size: 0.85rem; }
   .error { background: #3a1414; color: #ffb4b4; padding: 8px 12px; border-radius: 8px; font-size: 0.85rem; }
-</style>
+`;
+
+function renderOAuthPage(params: { title: string; body: string }): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(params.title)}</title>
+<style>${OAUTH_PAGE_STYLES}</style>
 </head>
 <body>
-<main>
+<main>${params.body}
+</main>
+</body>
+</html>`;
+}
+
+function renderHiddenFields(fields: Record<string, string>): string {
+  return Object.entries(fields)
+    .filter(([, value]) => value !== undefined && value !== "")
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}" />`)
+    .join("\n      ");
+}
+
+function renderScopeList(scopes: McpScope[]): string {
+  return scopes.map((scope) => `<li><code>${escapeHtml(scope)}</code></li>`).join("");
+}
+
+function renderLoginPage(params: {
+  fields: Record<string, string>;
+  scopes: McpScope[];
+  clientName: string | null;
+  error?: string;
+}): string {
+  const errorBlock = params.error
+    ? `<p class="error" role="alert">${escapeHtml(params.error)}</p>`
+    : "";
+  const clientLabel = params.clientName ? escapeHtml(params.clientName) : "an MCP client";
+
+  return renderOAuthPage({
+    title: "Sign in to Synapse",
+    body: `
   <h1>Sign in to Synapse</h1>
   <p class="lead">${clientLabel} is requesting access to:</p>
-  <ul>${scopeList}</ul>
+  <ul>${renderScopeList(params.scopes)}</ul>
   ${errorBlock}
   <form method="post">
-    ${hiddenInputs}
+    ${renderHiddenFields(params.fields)}
     <label for="email">Email</label>
     <input id="email" type="email" name="email" required autofocus autocomplete="username" />
     <label for="password">Password</label>
     <input id="password" type="password" name="password" required autocomplete="current-password" />
-    <button type="submit">Authorize</button>
-  </form>
-</main>
-</body>
-</html>`;
+    <button type="submit">Continue</button>
+  </form>`,
+  });
+}
+
+/** Explicit per-client grant: signing in alone never authorizes an MCP client. */
+function renderConsentPage(params: {
+  fields: Record<string, string>;
+  scopes: McpScope[];
+  clientName: string | null;
+  userEmail: string;
+}): string {
+  const clientLabel = params.clientName ? escapeHtml(params.clientName) : "An MCP client";
+
+  return renderOAuthPage({
+    title: "Allow access to Synapse",
+    body: `
+  <h1>Allow access to Synapse?</h1>
+  <p class="lead">${clientLabel} wants to access your workspace as <strong>${escapeHtml(params.userEmail)}</strong> with:</p>
+  <ul>${renderScopeList(params.scopes)}</ul>
+  <form method="post">
+    ${renderHiddenFields(params.fields)}
+    <div class="actions">
+      <button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+      <button type="submit" name="decision" value="allow">Allow</button>
+    </div>
+  </form>`,
+  });
 }
 
 function buildAuthorizationServerMetadata(publicUrl: string): Record<string, unknown> {
@@ -341,48 +462,32 @@ async function handleAuthorizeGet(
     return;
   }
 
+  const formToken = issueOAuthFormToken(response, dependencies.isProduction);
+  const formFields = {
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: codeChallenge,
+    code_challenge_method: codeChallengeMethod,
+    scope: scopeParam || "",
+    state,
+    resource,
+    form_token: formToken,
+  };
   const authToken = readAuthSessionToken(request);
-  if (authToken) {
-    const session = await dependencies.authService.resolveSession(authToken);
+  const session = authToken ? await dependencies.authService.resolveSession(authToken) : null;
 
-    if (session) {
-      const issued = await dependencies.oauthService.createAuthorizationCode(session.user, {
-        clientId,
-        redirectUri,
-        codeChallenge,
-        codeChallengeMethod,
-        scopes,
-        state: state || undefined,
-        resource: resource || undefined,
-      });
-      const redirectUrl = new URL(issued.redirectUri);
-      redirectUrl.searchParams.set("code", issued.code);
-      if (issued.state) {
-        redirectUrl.searchParams.set("state", issued.state);
-      }
-      response.statusCode = 302;
-      response.setHeader("Location", redirectUrl.toString());
-      response.end();
-      return;
-    }
-  }
-
+  // An existing sign-in cookie never authorizes a client by itself; the user confirms the grant.
   sendHtml(
     response,
     200,
-    renderLoginPage({
-      fields: {
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        code_challenge: codeChallenge,
-        code_challenge_method: codeChallengeMethod,
-        scope: scopeParam || "",
-        state,
-        resource,
-      },
-      scopes,
-      clientName: client.clientName,
-    })
+    session
+      ? renderConsentPage({
+          fields: formFields,
+          scopes,
+          clientName: client.clientName,
+          userEmail: session.user.email,
+        })
+      : renderLoginPage({ fields: formFields, scopes, clientName: client.clientName })
   );
 }
 
@@ -401,6 +506,21 @@ async function handleAuthorizePost(
   const resource = body.get("resource") || undefined;
   const email = (body.get("email") || "").trim();
   const password = body.get("password") || "";
+  const formToken = body.get("form_token") || "";
+
+  if (!isOAuthFormTokenValid(request, formToken)) {
+    sendHtml(
+      response,
+      403,
+      renderOAuthPage({
+        title: "Sign-in expired",
+        body: `
+  <h1>This sign-in request has expired</h1>
+  <p class="lead">Start the authorization again from your MCP client.</p>`,
+      })
+    );
+    return;
+  }
 
   const client = await dependencies.oauthService.getClient(clientId);
 
@@ -411,6 +531,53 @@ async function handleAuthorizePost(
 
   const scopes = parseRequestedScopes(scopeParam);
   const normalizedEmail = normalizeEmail(email);
+  const formFields = {
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: codeChallenge,
+    code_challenge_method: codeChallengeMethod,
+    scope: scopeParam || "",
+    state: state || "",
+    resource: resource || "",
+    form_token: formToken,
+  };
+
+  const decision = body.get("decision");
+
+  if (decision !== null) {
+    const authToken = readAuthSessionToken(request);
+    const session = authToken ? await dependencies.authService.resolveSession(authToken) : null;
+
+    if (!session) {
+      sendHtml(
+        response,
+        401,
+        renderLoginPage({
+          fields: formFields,
+          scopes,
+          clientName: client.clientName,
+          error: "Your session has expired. Sign in again.",
+        })
+      );
+      return;
+    }
+
+    if (decision !== "allow") {
+      redirectWithOAuthError(response, redirectUri, "access_denied", state);
+      return;
+    }
+
+    await issueCodeAndRedirect(response, dependencies, session.user, {
+      clientId,
+      redirectUri,
+      codeChallenge,
+      codeChallengeMethod,
+      scopes,
+      state,
+      resource,
+    });
+    return;
+  }
 
   if (
     !(await allowRateLimitedRequest(
@@ -438,16 +605,6 @@ async function handleAuthorizePost(
     return;
   }
 
-  const rerenderFields = {
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    code_challenge: codeChallenge,
-    code_challenge_method: codeChallengeMethod,
-    scope: scopeParam || "",
-    state: state || "",
-    resource: resource || "",
-  };
-
   try {
     const session = await dependencies.authService.login(email, password);
     setAuthSessionCookie(
@@ -457,25 +614,17 @@ async function handleAuthorizePost(
       dependencies.isProduction
     );
 
-    const issued = await dependencies.oauthService.createAuthorizationCode(session.context.user, {
-      clientId,
-      redirectUri,
-      codeChallenge,
-      codeChallengeMethod,
-      scopes,
-      state,
-      resource,
-    });
-
-    const redirectUrl = new URL(issued.redirectUri);
-    redirectUrl.searchParams.set("code", issued.code);
-    if (issued.state) {
-      redirectUrl.searchParams.set("state", issued.state);
-    }
-
-    response.statusCode = 302;
-    response.setHeader("Location", redirectUrl.toString());
-    response.end();
+    // Credentials prove identity, not consent: the grant is confirmed on the consent page.
+    sendHtml(
+      response,
+      200,
+      renderConsentPage({
+        fields: formFields,
+        scopes,
+        clientName: client.clientName,
+        userEmail: session.context.user.email,
+      })
+    );
   } catch (error) {
     if (error instanceof McpOAuthError) {
       sendHtml(response, error.statusCode, `<!doctype html><html><body><h1>${escapeHtml(error.message)}</h1></body></html>`);
@@ -486,7 +635,7 @@ async function handleAuthorizePost(
       response,
       401,
       renderLoginPage({
-        fields: rerenderFields,
+        fields: formFields,
         scopes,
         clientName: client.clientName,
         error: "Invalid email or password.",
@@ -500,6 +649,19 @@ async function handleRegister(
   response: ServerResponse,
   dependencies: McpOAuthHttpDependencies
 ): Promise<void> {
+  if (
+    !(await allowRateLimitedRequest(
+      response,
+      dependencies,
+      "mcp:oauth:register:ip",
+      dependencies.clientIp,
+      20,
+      REGISTER_WINDOW_MS
+    ))
+  ) {
+    return;
+  }
+
   const body = await readJsonBody(request, dependencies.maxBodyBytes);
   const redirectUris = Array.isArray(body.redirect_uris) ? (body.redirect_uris as unknown[]) : [];
   const clientName = typeof body.client_name === "string" ? body.client_name : undefined;

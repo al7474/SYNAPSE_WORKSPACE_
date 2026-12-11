@@ -207,11 +207,11 @@ async function main() {
       email,
       password: "different-password-456",
     });
-    assert(duplicateRegistration.response.status === 409, "Duplicate registration was not rejected");
+    assert(duplicateRegistration.response.status === 202, "Duplicate registration was not answered generically");
     assert(
-      duplicateRegistration.payload.error ===
-        "An account with this email already exists. Please sign in instead.",
-      "Duplicate registration returned the wrong message"
+      duplicateRegistration.payload.message ===
+        "If this email can be registered, verification instructions will be sent.",
+      "Duplicate registration revealed account existence"
     );
     assert(!duplicateRegistration.response.headers.get("set-cookie"), "Duplicate registration started a session");
 

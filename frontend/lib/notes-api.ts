@@ -18,6 +18,8 @@ export async function listBoardNotes(input: BoardNotesInput): Promise<Note[]> {
         sortOrder
         embeddingPending
         semanticScore
+        createdAt
+        updatedAt
       }
     }
     `,
@@ -40,6 +42,8 @@ export async function reorderBoardNotes(
         content
         sortOrder
         embeddingPending
+        createdAt
+        updatedAt
       }
     }
     `,
@@ -53,17 +57,21 @@ export async function updateNote(input: BoardNotesInput & {
   noteId: string;
   title: string;
   content: string;
+  /** The updatedAt the client last received; the server rejects the save with NOTE_CONFLICT when it changed. */
+  expectedUpdatedAt: string | null;
 }): Promise<Note> {
   const data = await graphQLRequest<{ updateNote: Note }>(
     `
-    mutation UpdateNote($boardId: ID!, $shareToken: String, $id: ID!, $title: String, $content: String) {
-      updateNote(boardId: $boardId, shareToken: $shareToken, id: $id, title: $title, content: $content) {
+    mutation UpdateNote($boardId: ID!, $shareToken: String, $id: ID!, $title: String, $content: String, $expectedUpdatedAt: String) {
+      updateNote(boardId: $boardId, shareToken: $shareToken, id: $id, title: $title, content: $content, expectedUpdatedAt: $expectedUpdatedAt) {
         id
         boardId
         title
         content
         sortOrder
         embeddingPending
+        createdAt
+        updatedAt
       }
     }
     `,
@@ -73,6 +81,7 @@ export async function updateNote(input: BoardNotesInput & {
       id: input.noteId,
       title: input.title,
       content: input.content,
+      expectedUpdatedAt: input.expectedUpdatedAt,
     }
   );
 
@@ -95,6 +104,8 @@ export async function searchBoardNotes(input: BoardNotesInput & {
         sortOrder
         embeddingPending
         semanticScore
+        createdAt
+        updatedAt
       }
     }
     `,
@@ -126,6 +137,8 @@ export async function searchBoardSummary(input: BoardNotesInput & {
           sortOrder
           embeddingPending
           semanticScore
+          createdAt
+          updatedAt
         }
       }
     }
@@ -149,6 +162,8 @@ export async function createBoardNote(
         content
         sortOrder
         embeddingPending
+        createdAt
+        updatedAt
       }
     }
     `,
@@ -182,6 +197,8 @@ export async function importBoardNoteFromSource(
           content
           sortOrder
           embeddingPending
+          createdAt
+          updatedAt
         }
       }
     }

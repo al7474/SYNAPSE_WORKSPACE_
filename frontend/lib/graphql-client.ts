@@ -1,10 +1,9 @@
-import { BACKEND_API_BASE, GRAPHQL_ENDPOINT } from "./graphql-endpoint";
-
-let csrfToken: string | null = null;
-let csrfRequest: Promise<string> | null = null;
+import { sendWithCsrf } from "./csrf-token";
+import { GRAPHQL_ENDPOINT } from "./graphql-endpoint";
 
 type GraphQLErrorPayload = {
   message: string;
+  extensions?: { code?: string };
 };
 
 type GraphQLResponse<T> = {
@@ -12,62 +11,38 @@ type GraphQLResponse<T> = {
   errors?: GraphQLErrorPayload[];
 };
 
-async function getCsrfToken(): Promise<string> {
-  if (csrfToken) {
-    return csrfToken;
+/** Carries the stable server error code (for example NOTE_CONFLICT) so callers can react to it. */
+export class GraphQLRequestError extends Error {
+  readonly code: string | undefined;
+
+  constructor(message: string, code: string | undefined) {
+    super(message);
+    this.name = "GraphQLRequestError";
+    this.code = code;
   }
-
-  if (!csrfRequest) {
-    const csrfEndpoint = `${BACKEND_API_BASE}/auth/csrf`;
-
-    csrfRequest = fetch(csrfEndpoint, {
-      method: "GET",
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error("Unable to initialize secure session");
-        }
-
-        const payload = (await response.json()) as { csrfToken?: string };
-
-        if (!payload.csrfToken) {
-          throw new Error("Unable to initialize secure session");
-        }
-
-        csrfToken = payload.csrfToken;
-        return payload.csrfToken;
-      })
-      .finally(() => {
-        csrfRequest = null;
-      });
-  }
-
-  return csrfRequest;
 }
 
 export async function graphQLRequest<T>(
   query: string,
   variables?: Record<string, unknown>
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "X-CSRF-Token": await getCsrfToken(),
-  };
-
-  const response = await fetch(GRAPHQL_ENDPOINT, {
-    method: "POST",
-    headers,
-    credentials: "include",
-    body: JSON.stringify({ query, variables }),
-  });
+  const response = await sendWithCsrf((csrfToken) =>
+    fetch(GRAPHQL_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      credentials: "include",
+      body: JSON.stringify({ query, variables }),
+    })
+  );
 
   const payload = (await response.json()) as GraphQLResponse<T>;
 
   if (!response.ok || payload.errors?.length) {
     const message = payload.errors?.map((error) => error.message).join(" | ") || "GraphQL request failed";
-    throw new Error(message);
+    throw new GraphQLRequestError(message, payload.errors?.[0]?.extensions?.code);
   }
 
   if (!payload.data) {
@@ -121,6 +96,8 @@ export function buildNoteSubscriptionUrl(
             content
             sortOrder
             embeddingPending
+            createdAt
+            updatedAt
           }
         }
       `

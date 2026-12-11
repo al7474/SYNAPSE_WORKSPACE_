@@ -1,4 +1,5 @@
 import type { SessionMode, SessionState } from "@/types/workspace";
+import { sendWithCsrf } from "./csrf-token";
 import { BACKEND_API_BASE } from "./graphql-endpoint";
 const LEGACY_SESSION_ID_KEY = "synapse_session_id";
 const LEGACY_SESSION_MODE_KEY = "synapse_session_mode";
@@ -43,12 +44,6 @@ type EmailVerificationRequestResponse = {
   emailSent: boolean;
 };
 
-type CsrfResponse = {
-  csrfToken: string;
-};
-
-let csrfToken: string | null = null;
-let csrfRequest: Promise<string> | null = null;
 const SESSION_RESTORE_TIMEOUT_MS = 15_000;
 
 function getBackendOrigin(): string {
@@ -79,36 +74,13 @@ async function parseResponse<T>(response: Response, fallbackMessage: string): Pr
   return payload as T;
 }
 
-async function getCsrfToken(): Promise<string> {
-  if (csrfToken) {
-    return csrfToken;
-  }
-
-  if (!csrfRequest) {
-    csrfRequest = fetchSession(getAuthEndpoint("/auth/csrf"), {
-      method: "GET",
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    })
-      .then((response) => parseResponse<CsrfResponse>(response, "Unable to initialize secure session"))
-      .then((payload) => {
-        csrfToken = payload.csrfToken;
-        return payload.csrfToken;
-      })
-      .finally(() => {
-        csrfRequest = null;
-      });
-  }
-
-  return csrfRequest;
-}
-
 async function fetchWithCsrf(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
-  const token = await getCsrfToken();
-  const headers = new Headers(init.headers);
-  headers.set("X-CSRF-Token", token);
+  return sendWithCsrf((token) => {
+    const headers = new Headers(init.headers);
+    headers.set("X-CSRF-Token", token);
 
-  return fetchSession(input, { ...init, headers });
+    return fetchSession(input, { ...init, headers });
+  });
 }
 
 async function fetchSession(input: RequestInfo | URL, init: RequestInit): Promise<Response> {

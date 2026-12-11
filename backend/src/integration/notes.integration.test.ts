@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { PrismaClient } from "@prisma/client";
 import { OpenRouterEmbeddingsService } from "../modules/embeddings/openrouter-embeddings.service.js";
 import { NotesService } from "../modules/notes/notes.service.js";
+import { PostgresNotePubSub } from "../modules/subscriptions/postgres-note-pubsub.js";
+import {
+  NOTE_CONTENT_MAX_CHARACTERS,
+  NoteConflictError,
+  NoteInputError,
+} from "../modules/notes/notes.validation.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const embedding = Array.from({ length: 1024 }, (_, index) => (index === 0 ? 1 : 0));
@@ -45,6 +51,21 @@ after(async () => {
   await db?.$disconnect();
 });
 
+/** Embeddings are generated in the background after a write, so tests wait for that job to finish. */
+async function waitForEmbeddingToSettle(noteId: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const current = await db.note.findUniqueOrThrow({ where: { id: BigInt(noteId) } });
+
+    if (!current.embeddingPending) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  throw new Error(`Embedding for note ${noteId} did not settle in time`);
+}
+
 test("persists notes and searches migrated pgvector data with a mocked OpenRouter", async () => {
   const ownerId = `ci-integration-owner-${process.pid}-${Date.now()}`;
   const calls: string[] = [];
@@ -64,7 +85,8 @@ test("persists notes and searches migrated pgvector data with a mocked OpenRoute
       content: "PostgreSQL and pgvector integration content",
     });
 
-    assert.equal(created.embeddingPending, false);
+    assert.equal(created.embeddingPending, true);
+    await waitForEmbeddingToSettle(created.id);
     assert.equal(calls.length, 1);
 
     const stored = await db.note.findUniqueOrThrow({ where: { id: BigInt(created.id) } });
@@ -261,6 +283,113 @@ function embeddedInputOf(body: BodyInit | null | undefined): string {
   return (JSON.parse(String(body)) as { input: string }).input;
 }
 
+test("rejects saves based on an outdated note version and oversized content", async () => {
+  const ownerId = `ci-conflict-owner-${process.pid}-${Date.now()}`;
+  const notes = createNotesService(async () => createEmbeddingResponse());
+  const board = await notes.createBoard(ownerId, "CI conflict board", legacyOwnerMetadata);
+
+  try {
+    const created = await notes.createNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      title: "Goal",
+      content: "First",
+    });
+    const current = await notes.updateNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      id: created.id,
+      content: "Second",
+      expectedUpdatedAt: created.updatedAt,
+    });
+
+    await assert.rejects(
+      notes.updateNote({
+        ownerId,
+        ownerMetadata: legacyOwnerMetadata,
+        boardId: board.id,
+        id: created.id,
+        content: "Stale write",
+        expectedUpdatedAt: created.updatedAt,
+      }),
+      NoteConflictError
+    );
+    await assert.rejects(
+      notes.updateNote({
+        ownerId,
+        ownerMetadata: legacyOwnerMetadata,
+        boardId: board.id,
+        id: created.id,
+        content: "x".repeat(NOTE_CONTENT_MAX_CHARACTERS + 1),
+        expectedUpdatedAt: current.updatedAt,
+      }),
+      NoteInputError
+    );
+
+    const stored = await db.note.findUniqueOrThrow({ where: { id: BigInt(created.id) } });
+    assert.equal(stored.content, "Second");
+  } finally {
+    await deleteBoard(board.id);
+  }
+});
+
+test("note events published by one instance reach subscribers on another", async () => {
+  const ownerId = `ci-realtime-owner-${process.pid}-${Date.now()}`;
+  const notes = createNotesService(async () => createEmbeddingResponse());
+  const board = await notes.createBoard(ownerId, "CI realtime board", legacyOwnerMetadata);
+  const notify = async (channel: string, payload: string): Promise<void> => {
+    await db.$executeRaw`SELECT pg_notify(${channel}, ${payload})`;
+  };
+  const options = {
+    connectionString: databaseUrl ?? "",
+    readNote: (noteId: string) => notes.findNoteForEvent(noteId),
+    notify,
+  };
+  const publisher = new PostgresNotePubSub(options);
+  const receiver = new PostgresNotePubSub(options);
+
+  try {
+    await publisher.start();
+    await receiver.start();
+
+    const note = await notes.createNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      title: "Realtime goal",
+      content: "Before",
+    });
+    const updated = await notes.updateNote({
+      ownerId,
+      ownerMetadata: legacyOwnerMetadata,
+      boardId: board.id,
+      id: note.id,
+      content: "Realtime body",
+    });
+    const iterator = receiver.subscribe("NOTE_UPDATED")[Symbol.asyncIterator]();
+    const received = iterator.next();
+
+    await publisher.publish("NOTE_UPDATED", updated);
+    const result = await Promise.race([
+      received,
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error("No realtime event received")), 5_000)
+      ),
+    ]);
+
+    assert.equal(result.done, false);
+    assert.equal(result.value?.id, note.id);
+    assert.equal(result.value?.content, "Realtime body");
+    await iterator.return?.();
+  } finally {
+    await publisher.stop();
+    await receiver.stop();
+    await deleteBoard(board.id);
+  }
+});
+
 test("embeds title and content together and regenerates when only the title changes", async () => {
   const ownerId = `ci-title-owner-${process.pid}-${Date.now()}`;
   const embeddedInputs: string[] = [];
@@ -285,6 +414,7 @@ test("embeds title and content together and regenerates when only the title chan
       id: created.id,
       title: "Renamed title",
     });
+    await waitForEmbeddingToSettle(created.id);
     const stored = await db.$queryRaw<Array<{ has_embedding: boolean }>>`
       SELECT "embedding" IS NOT NULL AS has_embedding
       FROM "notes"
@@ -292,7 +422,7 @@ test("embeds title and content together and regenerates when only the title chan
     `;
 
     assert.deepEqual(embeddedInputs, ["Original title\n\nShared body", "Renamed title\n\nShared body"]);
-    assert.equal(updated.embeddingPending, false);
+    assert.equal(updated.embeddingPending, true);
     assert.equal(stored[0].has_embedding, true);
   } finally {
     await deleteBoard(board.id);

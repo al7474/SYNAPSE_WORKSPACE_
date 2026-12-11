@@ -74,6 +74,8 @@ export interface UpdateNoteInput {
   id: string;
   title?: string;
   content?: string;
+  /** The updatedAt value the client last saw; the update is rejected when the note changed since. */
+  expectedUpdatedAt?: string | null;
 }
 
 export interface SemanticSearchInput {

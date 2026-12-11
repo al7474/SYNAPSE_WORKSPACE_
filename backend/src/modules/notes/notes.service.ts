@@ -1,6 +1,5 @@
-import crypto from "node:crypto";
-import { Prisma, PrismaClient, type Board as PrismaBoard, type BoardCollaborator as PrismaBoardCollaborator, type Note as PrismaNote } from "@prisma/client";
-import type { OwnerKind, OwnerMetadata } from "../auth/auth.types.js";
+import { Prisma, PrismaClient, type Note as PrismaNote } from "@prisma/client";
+import type { OwnerMetadata } from "../auth/auth.types.js";
 import { OpenRouterEmbeddingsService } from "../embeddings/openrouter-embeddings.service.js";
 import { logger } from "../../observability/logger.js";
 import type {
@@ -16,15 +15,17 @@ import type {
   SharedBoardAccess,
   UpdateNoteInput,
 } from "./notes.types.js";
-
-type BoardRecord = Board & {
-  shareTokenHash: string | null;
-};
-
-type BoardAccess = {
-  board: BoardRecord;
-  permission: BoardPermission;
-};
+import { BoardsService } from "./boards.service.js";
+import { parseId, requireBoardAccess } from "./board-access.js";
+import {
+  assertNoteContent,
+  assertNoteTitle,
+  assertSearchQuery,
+  EMBEDDING_INPUT_MAX_CHARACTERS,
+  NoteConflictError,
+  parseExpectedUpdatedAt,
+} from "./notes.validation.js";
+import type { NoteOperationLimiter, ProtectedNoteOperation } from "./note-operation-limiter.js";
 
 type NoteRow = {
   id: bigint;
@@ -52,17 +53,127 @@ type PrismaNoteRow = Pick<
   | "ownerId"
 >;
 
-type DbClient = PrismaClient | Prisma.TransactionClient;
-
+/** Caps the embedded text so long notes stay within the embedding model's input limit. */
 function toEmbeddingText(title: string, content: string): string {
-  return `${title}\n\n${content}`;
+  return Array.from(`${title}\n\n${content}`)
+    .slice(0, EMBEDDING_INPUT_MAX_CHARACTERS)
+    .join("");
 }
 
 export class NotesService {
+  private readonly boards: BoardsService;
+
   constructor(
     private readonly db: PrismaClient,
-    private readonly embeddingsService: OpenRouterEmbeddingsService
-  ) {}
+    private readonly embeddingsService: OpenRouterEmbeddingsService,
+    private readonly operationLimiter?: NoteOperationLimiter
+  ) {
+    this.boards = new BoardsService(db);
+  }
+
+  async assertOperationAllowed(operation: ProtectedNoteOperation, ownerKey: string): Promise<void> {
+    await this.operationLimiter?.assertAllowed(operation, ownerKey);
+  }
+
+  listBoards(
+    ownerId: string,
+    userEmail: string | undefined,
+    ownerMetadata: OwnerMetadata
+  ): Promise<Board[]> {
+    return this.boards.listBoards(ownerId, userEmail, ownerMetadata);
+  }
+
+  listBoardCollaborators(
+    ownerId: string,
+    boardId: string,
+    ownerMetadata: OwnerMetadata
+  ): Promise<BoardCollaborator[]> {
+    return this.boards.listBoardCollaborators(ownerId, boardId, ownerMetadata);
+  }
+
+  setBoardCollaborator(
+    ownerId: string,
+    boardId: string,
+    email: string,
+    permission: BoardPermission,
+    ownerMetadata: OwnerMetadata
+  ): Promise<BoardCollaborator> {
+    return this.boards.setBoardCollaborator(ownerId, boardId, email, permission, ownerMetadata);
+  }
+
+  removeBoardCollaborator(
+    ownerId: string,
+    boardId: string,
+    email: string,
+    ownerMetadata: OwnerMetadata
+  ): Promise<boolean> {
+    return this.boards.removeBoardCollaborator(ownerId, boardId, email, ownerMetadata);
+  }
+
+  createBoard(ownerId: string, name: string, ownerMetadata: OwnerMetadata): Promise<Board> {
+    return this.boards.createBoard(ownerId, name, ownerMetadata);
+  }
+
+  updateBoard(
+    ownerId: string,
+    boardId: string,
+    name: string,
+    ownerMetadata: OwnerMetadata
+  ): Promise<Board> {
+    return this.boards.updateBoard(ownerId, boardId, name, ownerMetadata);
+  }
+
+  deleteBoard(ownerId: string, boardId: string, ownerMetadata: OwnerMetadata): Promise<boolean> {
+    return this.boards.deleteBoard(ownerId, boardId, ownerMetadata);
+  }
+
+  createShareLink(
+    ownerId: string,
+    boardId: string,
+    permission: BoardPermission,
+    ownerMetadata: OwnerMetadata
+  ): Promise<string> {
+    return this.boards.createShareLink(ownerId, boardId, permission, ownerMetadata);
+  }
+
+  revokeShareLink(ownerId: string, boardId: string, ownerMetadata: OwnerMetadata): Promise<boolean> {
+    return this.boards.revokeShareLink(ownerId, boardId, ownerMetadata);
+  }
+
+  accessSharedBoard(
+    ownerId: string,
+    userEmail: string | undefined,
+    token: string,
+    ownerMetadata: OwnerMetadata
+  ): Promise<SharedBoardAccess> {
+    return this.boards.accessSharedBoard(ownerId, userEmail, token, ownerMetadata);
+  }
+
+  assertBoardAccess(
+    ownerId: string,
+    userEmail: string | undefined,
+    boardId: string,
+    shareToken: string | undefined,
+    requireEdit: boolean,
+    ownerMetadata: OwnerMetadata
+  ): Promise<void> {
+    return this.boards.assertBoardAccess(
+      ownerId,
+      userEmail,
+      boardId,
+      shareToken,
+      requireEdit,
+      ownerMetadata
+    );
+  }
+
+  resolveShareTokenHash(boardId: string, shareToken: string): Promise<string> {
+    return this.boards.resolveShareTokenHash(boardId, shareToken);
+  }
+
+  assertShareLinkActive(boardId: string, shareTokenHash: string): Promise<void> {
+    return this.boards.assertShareLinkActive(boardId, shareTokenHash);
+  }
 
   private toPgvectorLiteral(vector: number[]): string {
     return `[${vector.join(",")}]`;
@@ -88,530 +199,9 @@ export class NotesService {
     }
   }
 
-  private parseId(value: string, resourceName: string): bigint {
-    try {
-      const parsed = BigInt(value);
-
-      if (parsed > 0n) {
-        return parsed;
-      }
-    } catch {
-      // GraphQL IDs are strings, but database identifiers must be positive BIGINT values.
-    }
-
-    throw new Error(`${resourceName} not found`);
-  }
-
-  private parseOwnerReference(value: string | null | undefined, resourceName: string): bigint {
-    if (!value) {
-      throw new Error(`Missing ${resourceName} owner reference`);
-    }
-
-    return this.parseId(value, resourceName);
-  }
-
-  private buildOwnerWhere(
-    ownerId: string,
-    ownerMetadata: OwnerMetadata
-  ): Prisma.BoardWhereInput {
-    if (ownerMetadata.ownerKind === "user") {
-      return {
-        ownerKind: "user",
-        ownerUserId: ownerMetadata.ownerUserId ? BigInt(ownerMetadata.ownerUserId) : -1n,
-      };
-    }
-
-    if (ownerMetadata.ownerKind === "guest") {
-      return {
-        ownerKind: "guest",
-        ownerGuestSessionId: ownerMetadata.ownerGuestSessionId
-          ? BigInt(ownerMetadata.ownerGuestSessionId)
-          : -1n,
-      };
-    }
-
-    return {
-      ownerKind: "legacy",
-      ownerId,
-    };
-  }
-
-  private toBoard(row: PrismaBoard): BoardRecord {
-    return {
-      id: String(row.id),
-      ownerId: row.ownerId,
-      ownerKind: row.ownerKind as OwnerKind,
-      ownerUserId: row.ownerUserId === null ? null : String(row.ownerUserId),
-      ownerGuestSessionId:
-        row.ownerGuestSessionId === null ? null : String(row.ownerGuestSessionId),
-      name: row.name,
-      shareLinkActive: row.shareTokenHash !== null,
-      sharePermission: row.sharePermission as BoardPermission,
-      shareTokenHash: row.shareTokenHash,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    };
-  }
-
-  private generateShareToken(): string {
-    return crypto.randomBytes(32).toString("base64url");
-  }
-
-  private hashShareToken(token: string): string {
-    return crypto.createHash("sha256").update(token).digest("hex");
-  }
-
-  private hashesMatch(storedHashHex: string, candidateHashHex: string): boolean {
-    const storedHash = Buffer.from(storedHashHex, "hex");
-    const candidateHash = Buffer.from(candidateHashHex, "hex");
-
-    return (
-      candidateHash.length === storedHash.length &&
-      crypto.timingSafeEqual(candidateHash, storedHash)
-    );
-  }
-
-  private matchesShareToken(board: BoardRecord, token: string | null | undefined): boolean {
-    if (!token || !board.shareTokenHash) {
-      return false;
-    }
-
-    return this.hashesMatch(board.shareTokenHash, this.hashShareToken(token));
-  }
-
-  private isBoardOwner(
-    board: Board,
-    ownerId: string,
-    ownerMetadata: OwnerMetadata
-  ): boolean {
-    if (ownerMetadata.ownerKind === "user") {
-      return board.ownerKind === "user" && board.ownerUserId === ownerMetadata.ownerUserId;
-    }
-
-    if (ownerMetadata.ownerKind === "guest") {
-      return (
-        board.ownerKind === "guest" &&
-        board.ownerGuestSessionId === ownerMetadata.ownerGuestSessionId
-      );
-    }
-
-    return board.ownerKind === "legacy" && board.ownerId === ownerId;
-  }
-
-  private toBoardCollaborator(row: PrismaBoardCollaborator): BoardCollaborator {
-    return {
-      boardId: String(row.boardId),
-      email: row.invitedEmail,
-      userId: row.userId === null ? null : String(row.userId),
-      permission: row.permission as BoardPermission,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    };
-  }
-
-  private async requireBoardAccess(
-    ownerId: string,
-    userEmail: string | undefined,
-    boardId: string,
-    shareToken: string | null | undefined,
-    requireEdit: boolean,
-    ownerMetadata: OwnerMetadata
-  ): Promise<BoardAccess> {
-    const boardValue = this.parseId(boardId, "Board");
-    const boardRow = await this.db.board.findUnique({ where: { id: boardValue } });
-
-    if (!boardRow) {
-      throw new Error("Board not found");
-    }
-
-    const board = this.toBoard(boardRow);
-
-    if (this.isBoardOwner(board, ownerId, ownerMetadata)) {
-      return { board, permission: "edit" };
-    }
-
-    if (userEmail) {
-      const collaborator = await this.db.boardCollaborator.findFirst({
-        where: {
-          boardId: boardValue,
-          invitedEmail: userEmail.trim().toLowerCase(),
-        },
-      });
-
-      if (collaborator) {
-        const permission = collaborator.permission as BoardPermission;
-
-        if (requireEdit && permission !== "edit") {
-          throw new Error("This board is read-only for your user");
-        }
-
-        return { board, permission };
-      }
-    }
-
-    if (!this.matchesShareToken(board, shareToken)) {
-      throw new Error("Access denied for this board");
-    }
-
-    if (requireEdit && board.sharePermission !== "edit") {
-      throw new Error("This shared board is read-only");
-    }
-
-    return { board, permission: board.sharePermission };
-  }
-
-  async listBoards(
-    ownerId: string,
-    userEmail: string | undefined,
-    ownerMetadata: OwnerMetadata
-  ): Promise<Board[]> {
-    const ownedRows = await this.db.board.findMany({
-      where: this.buildOwnerWhere(ownerId, ownerMetadata),
-      orderBy: { updatedAt: "desc" },
-    });
-    const ownedBoards = ownedRows.map((row) => this.toBoard(row));
-    const normalizedEmail = userEmail?.trim().toLowerCase();
-
-    if (!normalizedEmail) {
-      if (ownedBoards.length === 0) {
-        const created = await this.createBoard(ownerId, "My First Board", ownerMetadata);
-        return [created];
-      }
-
-      return ownedBoards;
-    }
-
-    const collaboratorRows = await this.db.board.findMany({
-      where: {
-        collaborators: {
-          some: { invitedEmail: normalizedEmail },
-        },
-      },
-      orderBy: { updatedAt: "desc" },
-    });
-    const merged = [...ownedBoards];
-
-    for (const row of collaboratorRows) {
-      const board = this.toBoard(row);
-
-      if (!merged.some((current) => current.id === board.id)) {
-        merged.push(board);
-      }
-    }
-
-    if (merged.length === 0) {
-      const created = await this.createBoard(ownerId, "My First Board", ownerMetadata);
-      return [created];
-    }
-
-    return merged;
-  }
-
-  async listBoardCollaborators(
-    ownerId: string,
-    boardId: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<BoardCollaborator[]> {
-    const boardValue = this.parseId(boardId, "Board");
-    const ownerCheck = await this.db.board.findFirst({
-      where: {
-        AND: [{ id: boardValue }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-      select: { id: true },
-    });
-
-    if (!ownerCheck) {
-      throw new Error("Board not found");
-    }
-
-    const rows = await this.db.boardCollaborator.findMany({
-      where: { boardId: boardValue },
-      orderBy: { updatedAt: "desc" },
-    });
-
-    return rows.map((row) => this.toBoardCollaborator(row));
-  }
-
-  async setBoardCollaborator(
-    ownerId: string,
-    boardId: string,
-    email: string,
-    permission: BoardPermission,
-    ownerMetadata: OwnerMetadata
-  ): Promise<BoardCollaborator> {
-    const boardValue = this.parseId(boardId, "Board");
-    const ownerCheck = await this.db.board.findFirst({
-      where: {
-        AND: [{ id: boardValue }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-      select: { id: true },
-    });
-
-    if (!ownerCheck) {
-      throw new Error("Board not found");
-    }
-
-    const normalizedEmail = email.trim().toLowerCase();
-
-    if (!normalizedEmail.includes("@")) {
-      throw new Error("Collaborator email is invalid");
-    }
-
-    const row = await this.db.boardCollaborator.upsert({
-      where: {
-        boardId_invitedEmail: {
-          boardId: boardValue,
-          invitedEmail: normalizedEmail,
-        },
-      },
-      create: {
-        boardId: boardValue,
-        invitedEmail: normalizedEmail,
-        permission,
-      },
-      update: {
-        permission,
-        updatedAt: new Date(),
-      },
-    });
-
-    return this.toBoardCollaborator(row);
-  }
-
-  async removeBoardCollaborator(
-    ownerId: string,
-    boardId: string,
-    email: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<boolean> {
-    const boardValue = this.parseId(boardId, "Board");
-    const ownerCheck = await this.db.board.findFirst({
-      where: {
-        AND: [{ id: boardValue }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-      select: { id: true },
-    });
-
-    if (!ownerCheck) {
-      throw new Error("Board not found");
-    }
-
-    const result = await this.db.boardCollaborator.deleteMany({
-      where: {
-        boardId: boardValue,
-        invitedEmail: email.trim().toLowerCase(),
-      },
-    });
-
-    return result.count > 0;
-  }
-
-  async createBoard(
-    ownerId: string,
-    name: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<Board> {
-    const trimmed = name.trim();
-
-    if (!trimmed) {
-      throw new Error("Board name is required");
-    }
-
-    const row = await this.db.board.create({
-      data: {
-        ownerId,
-        ownerKind: ownerMetadata.ownerKind,
-        ownerUserId:
-          ownerMetadata.ownerKind === "user"
-            ? this.parseOwnerReference(ownerMetadata.ownerUserId, "user")
-            : null,
-        ownerGuestSessionId:
-          ownerMetadata.ownerKind === "guest"
-            ? this.parseOwnerReference(ownerMetadata.ownerGuestSessionId, "guest session")
-            : null,
-        name: trimmed,
-      },
-    });
-
-    return this.toBoard(row);
-  }
-
-  async updateBoard(
-    ownerId: string,
-    boardId: string,
-    name: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<Board> {
-    const trimmed = name.trim();
-
-    if (!trimmed) {
-      throw new Error("Board name is required");
-    }
-
-    const result = await this.db.board.updateMany({
-      where: {
-        AND: [{ id: this.parseId(boardId, "Board") }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-      data: {
-        name: trimmed,
-        updatedAt: new Date(),
-      },
-    });
-
-    if (result.count === 0) {
-      throw new Error("Board not found");
-    }
-
-    const row = await this.db.board.findUniqueOrThrow({
-      where: { id: this.parseId(boardId, "Board") },
-    });
-
-    return this.toBoard(row);
-  }
-
-  async deleteBoard(
-    ownerId: string,
-    boardId: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<boolean> {
-    const result = await this.db.board.deleteMany({
-      where: {
-        AND: [{ id: this.parseId(boardId, "Board") }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-    });
-
-    return result.count > 0;
-  }
-
-  async createShareLink(
-    ownerId: string,
-    boardId: string,
-    permission: BoardPermission,
-    ownerMetadata: OwnerMetadata
-  ): Promise<string> {
-    const token = this.generateShareToken();
-    const result = await this.db.board.updateMany({
-      where: {
-        AND: [{ id: this.parseId(boardId, "Board") }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-      data: {
-        shareTokenHash: this.hashShareToken(token),
-        sharePermission: permission,
-        updatedAt: new Date(),
-      },
-    });
-
-    if (result.count === 0) {
-      throw new Error("Board not found");
-    }
-
-    return token;
-  }
-
-  async revokeShareLink(
-    ownerId: string,
-    boardId: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<boolean> {
-    const result = await this.db.board.updateMany({
-      where: {
-        AND: [{ id: this.parseId(boardId, "Board") }, this.buildOwnerWhere(ownerId, ownerMetadata)],
-      },
-      data: {
-        shareTokenHash: null,
-        updatedAt: new Date(),
-      },
-    });
-
-    return result.count > 0;
-  }
-
-  async accessSharedBoard(
-    ownerId: string,
-    userEmail: string | undefined,
-    token: string,
-    ownerMetadata: OwnerMetadata
-  ): Promise<SharedBoardAccess> {
-    const row = await this.db.board.findUnique({
-      where: { shareTokenHash: this.hashShareToken(token) },
-    });
-
-    if (!row) {
-      throw new Error("Shared board not found");
-    }
-
-    const board = this.toBoard(row);
-
-    if (this.isBoardOwner(board, ownerId, ownerMetadata)) {
-      return { board, permission: "edit" };
-    }
-
-    if (userEmail) {
-      const collaborator = await this.db.boardCollaborator.findFirst({
-        where: {
-          boardId: board.id ? BigInt(board.id) : 0n,
-          invitedEmail: userEmail.trim().toLowerCase(),
-        },
-      });
-
-      if (collaborator) {
-        return {
-          board,
-          permission: collaborator.permission as BoardPermission,
-        };
-      }
-    }
-
-    return { board, permission: board.sharePermission };
-  }
-
-  async assertBoardAccess(
-    ownerId: string,
-    userEmail: string | undefined,
-    boardId: string,
-    shareToken: string | undefined,
-    requireEdit: boolean,
-    ownerMetadata: OwnerMetadata
-  ): Promise<void> {
-    await this.requireBoardAccess(
-      ownerId,
-      userEmail,
-      boardId,
-      shareToken ?? null,
-      requireEdit,
-      ownerMetadata
-    );
-  }
-
-  async resolveShareTokenHash(boardId: string, shareToken: string): Promise<string> {
-    const row = await this.db.board.findUnique({ where: { id: this.parseId(boardId, "Board") } });
-
-    if (!row) {
-      throw new Error("Board not found");
-    }
-
-    const board = this.toBoard(row);
-
-    if (!board.shareTokenHash || !this.matchesShareToken(board, shareToken)) {
-      throw new Error("Access denied for this board");
-    }
-
-    return board.shareTokenHash;
-  }
-
-  async assertShareLinkActive(boardId: string, shareTokenHash: string): Promise<void> {
-    const row = await this.db.board.findUnique({
-      where: { id: this.parseId(boardId, "Board") },
-      select: { shareTokenHash: true },
-    });
-
-    if (!row?.shareTokenHash || !this.hashesMatch(row.shareTokenHash, shareTokenHash)) {
-      throw new Error("Access denied for this board");
-    }
-  }
-
   async createNote(input: CreateNoteInput): Promise<Note> {
-    const access = await this.requireBoardAccess(
+    const access = await requireBoardAccess(
+      this.db,
       input.ownerId,
       input.userEmail,
       input.boardId,
@@ -619,16 +209,19 @@ export class NotesService {
       true,
       input.ownerMetadata
     );
-    const embedding = await this.buildEmbedding(toEmbeddingText(input.title, input.content));
-    const boardId = this.parseId(input.boardId, "Board");
+    await this.assertOperationAllowed("createNote", input.ownerId);
+    assertNoteTitle(input.title);
+    assertNoteContent(input.content);
+    const boardId = parseId(input.boardId, "Board");
 
-    return this.db.$transaction(async (transaction) => {
-      await transaction.note.updateMany({
+    const row = await this.db.$transaction(async (transaction) => {
+      // New notes go first by taking the lowest order value, so existing notes are not renumbered.
+      const lowest = await transaction.note.aggregate({
         where: { boardId },
-        data: { sortOrder: { increment: 1 } },
+        _min: { sortOrder: true },
       });
 
-      const row = await transaction.note.create({
+      return transaction.note.create({
         data: {
           ownerId: access.board.ownerId,
           ownerKind: access.board.ownerKind,
@@ -641,21 +234,19 @@ export class NotesService {
           boardId,
           title: input.title,
           content: input.content,
-          sortOrder: 0,
-          embeddingPending: embedding.pending,
+          sortOrder: lowest._min.sortOrder === null ? 0 : lowest._min.sortOrder - 1,
+          embeddingPending: true,
         },
       });
-
-      if (embedding.vectorLiteral !== null) {
-        await this.setEmbedding(transaction, row.id, embedding.vectorLiteral);
-      }
-      const saved = await transaction.note.findUniqueOrThrow({ where: { id: row.id } });
-      return this.toNote(saved);
     });
+
+    this.refreshEmbeddingInBackground(row.id, boardId, input.title, input.content);
+    return this.toNote(row);
   }
 
   async updateNote(input: UpdateNoteInput): Promise<Note> {
-    await this.requireBoardAccess(
+    await requireBoardAccess(
+      this.db,
       input.ownerId,
       input.userEmail,
       input.boardId,
@@ -663,8 +254,8 @@ export class NotesService {
       true,
       input.ownerMetadata
     );
-    const noteId = this.parseId(input.id, "Note");
-    const boardId = this.parseId(input.boardId, "Board");
+    const noteId = parseId(input.id, "Note");
+    const boardId = parseId(input.boardId, "Board");
     const current = await this.db.note.findFirst({
       where: { id: noteId, boardId },
       select: { title: true, content: true },
@@ -676,40 +267,80 @@ export class NotesService {
 
     const nextTitle = input.title ?? current.title;
     const nextContent = input.content ?? current.content;
+    await this.assertOperationAllowed("updateNote", input.ownerId);
+    assertNoteTitle(nextTitle);
+    assertNoteContent(nextContent);
     const embeddingInputChanged = nextTitle !== current.title || nextContent !== current.content;
+    const expectedUpdatedAt = input.expectedUpdatedAt
+      ? parseExpectedUpdatedAt(input.expectedUpdatedAt)
+      : null;
 
-    if (!embeddingInputChanged) {
-      const row = await this.db.note.update({
-        where: { id: noteId },
-        data: { updatedAt: new Date() },
-      });
-      return this.toNote(row);
-    }
+    // The version check and the write happen in one statement, so concurrent saves cannot interleave.
+    const updateResult = await this.db.note.updateMany({
+      where: {
+        id: noteId,
+        boardId,
+        ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
+      },
+      data: {
+        title: nextTitle,
+        content: nextContent,
+        ...(embeddingInputChanged ? { embeddingPending: true } : {}),
+        updatedAt: new Date(),
+      },
+    });
 
-    const embedding = await this.buildEmbedding(toEmbeddingText(nextTitle, nextContent));
-
-    return this.db.$transaction(async (transaction) => {
-      await transaction.note.update({
-        where: { id: noteId },
-        data: {
-          title: nextTitle,
-          content: nextContent,
-          embeddingPending: embedding.pending,
-          updatedAt: new Date(),
-        },
-      });
-
-      // A failed regeneration keeps the previous vector searchable until the reindex worker replaces it.
-      if (embedding.vectorLiteral !== null) {
-        await this.setEmbedding(transaction, noteId, embedding.vectorLiteral);
+    if (updateResult.count === 0) {
+      if (expectedUpdatedAt) {
+        throw new NoteConflictError();
       }
 
-      const row = await transaction.note.findUniqueOrThrow({ where: { id: noteId } });
-      return this.toNote(row);
-    });
+      throw new Error("Note not found");
+    }
+
+    // The previous vector stays searchable until a regeneration succeeds, so the write never waits on the embedding API.
+    if (embeddingInputChanged) {
+      this.refreshEmbeddingInBackground(noteId, boardId, nextTitle, nextContent);
+    }
+
+    const row = await this.db.note.findUniqueOrThrow({ where: { id: noteId } });
+    return this.toNote(row);
   }
+
+  private refreshEmbeddingInBackground(
+    noteId: bigint,
+    boardId: bigint,
+    title: string,
+    content: string
+  ): void {
+    void this.buildEmbedding(toEmbeddingText(title, content))
+      .then((embedding) => {
+        if (!embedding.vectorLiteral) {
+          return null;
+        }
+
+        return this.updateReindexedEmbedding(noteId, boardId, title, content, embedding.vectorLiteral);
+      })
+      .catch((error: unknown) => {
+        logger.warn("embeddings.background_refresh_failed", { error, noteId: String(noteId) });
+      });
+  }
+
+  /**
+   * Loads a note for realtime fan-out. Callers only publish notes whose change they already authorized,
+   * so this lookup intentionally skips access checks.
+   */
+  async findNoteForEvent(noteId: string): Promise<Note | null> {
+    const row = await this.db.note.findUnique({
+      where: { id: parseId(noteId, "Note") },
+    });
+
+    return row ? this.toNote(row) : null;
+  }
+
   async listNotes(input: ListNotesInput): Promise<Note[]> {
-    await this.requireBoardAccess(
+    await requireBoardAccess(
+      this.db,
       input.ownerId,
       input.userEmail,
       input.boardId,
@@ -719,7 +350,7 @@ export class NotesService {
     );
 
     const rows = await this.db.note.findMany({
-      where: { boardId: this.parseId(input.boardId, "Board") },
+      where: { boardId: parseId(input.boardId, "Board") },
       orderBy: [{ sortOrder: "asc" }, { updatedAt: "desc" }, { id: "desc" }],
     });
 
@@ -727,7 +358,8 @@ export class NotesService {
   }
 
   async reorderNotes(input: ReorderNotesInput): Promise<Note[]> {
-    await this.requireBoardAccess(
+    await requireBoardAccess(
+      this.db,
       input.ownerId,
       input.userEmail,
       input.boardId,
@@ -736,8 +368,8 @@ export class NotesService {
       input.ownerMetadata
     );
 
-    const boardId = this.parseId(input.boardId, "Board");
-    const noteIds = input.noteIds.map((noteId) => this.parseId(noteId, "Note"));
+    const boardId = parseId(input.boardId, "Board");
+    const noteIds = input.noteIds.map((noteId) => parseId(noteId, "Note"));
     const orderedIdSet = new Set(noteIds);
 
     if (orderedIdSet.size !== noteIds.length) {
@@ -781,7 +413,8 @@ export class NotesService {
   }
 
   async semanticSearch(input: SemanticSearchInput): Promise<Note[]> {
-    await this.requireBoardAccess(
+    await requireBoardAccess(
+      this.db,
       input.ownerId,
       input.userEmail,
       input.boardId,
@@ -790,12 +423,17 @@ export class NotesService {
       input.ownerMetadata
     );
 
+    await this.assertOperationAllowed("semanticSearch", input.ownerId);
+    assertSearchQuery(input.query);
     const limit = Math.max(1, Math.min(input.limit ?? 5, 20));
     const minSimilarity = Math.max(0, Math.min(input.minSimilarity ?? 0.55, 1));
     const embedding = await this.embeddingsService.generateEmbedding(input.query);
     const vectorLiteral = this.toPgvectorLiteral(embedding);
-    const boardId = this.parseId(input.boardId, "Board");
-    const rows = await this.db.$queryRaw<NoteRow[]>(Prisma.sql`
+    const boardId = parseId(input.boardId, "Board");
+    // HNSW scans return fewer rows once the board filter is applied; relaxed ordering keeps scanning until the limit is met.
+    const [, rows] = await this.db.$transaction([
+      this.db.$executeRaw`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
+      this.db.$queryRaw<NoteRow[]>(Prisma.sql`
       SELECT
         "id",
         "title",
@@ -813,7 +451,8 @@ export class NotesService {
         AND (1 - ("embedding" <=> ${vectorLiteral}::vector)) >= ${minSimilarity}
       ORDER BY "embedding" <=> ${vectorLiteral}::vector ASC
       LIMIT ${limit}
-    `);
+    `),
+    ]);
 
     return rows.map((row) => this.toNote(row));
   }
@@ -846,7 +485,8 @@ export class NotesService {
     id: string,
     ownerMetadata: OwnerMetadata
   ): Promise<DeletedNoteEvent | null> {
-    await this.requireBoardAccess(
+    await requireBoardAccess(
+      this.db,
       ownerId,
       userEmail,
       boardId,
@@ -854,8 +494,8 @@ export class NotesService {
       true,
       ownerMetadata
     );
-    const noteId = this.parseId(id, "Note");
-    const boardValue = this.parseId(boardId, "Board");
+    const noteId = parseId(id, "Note");
+    const boardValue = parseId(boardId, "Board");
 
     return this.db.$transaction(async (transaction) => {
       const note = await transaction.note.findFirst({
@@ -885,7 +525,8 @@ export class NotesService {
     limit: number,
     ownerMetadata: OwnerMetadata
   ): Promise<Note[]> {
-    await this.requireBoardAccess(
+    await requireBoardAccess(
+      this.db,
       ownerId,
       userEmail,
       boardId,
@@ -895,7 +536,7 @@ export class NotesService {
     );
 
     const safeLimit = Math.max(1, Math.min(limit, 100));
-    const boardValue = this.parseId(boardId, "Board");
+    const boardValue = parseId(boardId, "Board");
     const pending = await this.db.note.findMany({
       where: { boardId: boardValue, ...this.reindexCandidatesWhere() },
       orderBy: { updatedAt: "asc" },
@@ -962,19 +603,6 @@ export class NotesService {
 
   async countPendingEmbeddings(): Promise<number> {
     return this.db.note.count({ where: { embeddingPending: true } });
-  }
-
-  private async setEmbedding(
-    client: DbClient,
-    noteId: bigint,
-    vectorLiteral: string
-  ): Promise<void> {
-    await client.$executeRaw(Prisma.sql`
-      UPDATE "notes"
-      SET "embedding" = ${vectorLiteral}::vector,
-          "embedding_model" = ${this.embeddingsService.model}
-      WHERE "id" = ${noteId}
-    `);
   }
 
   private async updateReindexedEmbedding(

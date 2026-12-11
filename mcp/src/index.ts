@@ -2,6 +2,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
+// Mirrors NOTE_CONTENT_MAX_CHARACTERS in backend/src/modules/notes/notes.validation.ts.
+const NOTE_CONTENT_MAX_CHARACTERS = 120_000;
+
 const graphqlUrl = process.env.SYNAPSE_API_URL ?? "http://localhost:4000/graphql";
 const sessionToken = process.env.SYNAPSE_SESSION_TOKEN;
 
@@ -32,18 +35,55 @@ interface Note {
   updatedAt: string;
 }
 
+const authCookie = `synapse_auth_session=${encodeURIComponent(authenticatedSessionToken)}`;
+const backendBaseUrl = graphqlUrl.replace(/\/graphql$/, "");
+let csrfToken: string | null = null;
+
+async function fetchCsrfToken(): Promise<string> {
+  const response = await fetch(`${backendBaseUrl}/auth/csrf`, {
+    headers: { Accept: "application/json", Cookie: authCookie },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Synapse CSRF bootstrap returned HTTP ${response.status}.`);
+  }
+
+  const payload = (await response.json()) as { csrfToken?: string };
+
+  if (!payload.csrfToken) {
+    throw new Error("Synapse CSRF bootstrap returned no token.");
+  }
+
+  return payload.csrfToken;
+}
+
+function postGraphql(query: string, variables: Record<string, unknown>, token: string): Promise<Response> {
+  return fetch(graphqlUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": token,
+      Cookie: `${authCookie}; synapse_csrf_token=${encodeURIComponent(token)}`,
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+}
+
 async function requestGraphql<T>(
   query: string,
   variables: Record<string, unknown>
 ): Promise<T> {
-  const response = await fetch(graphqlUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Cookie: `synapse_auth_session=${encodeURIComponent(authenticatedSessionToken)}`,
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  if (csrfToken === null) {
+    csrfToken = await fetchCsrfToken();
+  }
+
+  let response = await postGraphql(query, variables, csrfToken);
+
+  // Expired CSRF tokens are rejected with 403 before GraphQL runs, so one refresh and retry is safe.
+  if (response.status === 403) {
+    csrfToken = await fetchCsrfToken();
+    response = await postGraphql(query, variables, csrfToken);
+  }
 
   if (!response.ok) {
     throw new Error(`Synapse API returned HTTP ${response.status}.`);
@@ -153,7 +193,7 @@ server.registerTool(
     inputSchema: {
       boardId: z.string().min(1),
       title: z.string().min(1).max(500),
-      content: z.string().min(1),
+      content: z.string().min(1).max(NOTE_CONTENT_MAX_CHARACTERS),
     },
   },
   async ({ boardId, title, content }) => {
@@ -210,7 +250,7 @@ server.registerTool(
       boardId: z.string().min(1),
       id: z.string().min(1),
       title: z.string().min(1).max(500).optional(),
-      content: z.string().min(1).optional(),
+      content: z.string().min(1).max(NOTE_CONTENT_MAX_CHARACTERS).optional(),
     },
   },
   async ({ boardId, id, title, content }) => {

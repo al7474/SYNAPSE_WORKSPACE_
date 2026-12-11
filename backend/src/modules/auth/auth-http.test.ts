@@ -70,8 +70,9 @@ test("rejects duplicate registration with a conflict response", async () => {
     dependencies
   );
 
-  assert.equal(response.statusCode, 409);
+  assert.equal(response.statusCode, 202);
   assert.deepEqual(JSON.parse(response.body), {
-    error: "An account with this email already exists. Please sign in instead.",
+    message: "If this email can be registered, verification instructions will be sent.",
   });
+  assert.equal(response.headers.has("Set-Cookie"), false);
 });

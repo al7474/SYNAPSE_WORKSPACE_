@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { BoardActionDialogs } from "@/components/workspace/board-action-dialogs";
 import { DeleteDemoWorkspaceDialog } from "@/components/workspace/delete-demo-workspace-dialog";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
 import { useBoards } from "@/hooks/use-boards";
@@ -129,9 +130,12 @@ export default function WorkspaceEntry({
     setIsSidebarOpen(false);
   };
 
-  const handleDeleteBoard = async (board: Board) => {
-    const wasActiveBoard = board.id === boards.activeBoardId;
-    await boards.handleDeleteBoard(board);
+  const handleConfirmBoardAction = async () => {
+    const pendingAction = boards.boardAction;
+    const wasActiveBoard =
+      pendingAction?.kind === "delete" && pendingAction.board.id === boards.activeBoardId;
+
+    await boards.submitBoardAction();
 
     if (wasActiveBoard) {
       setIsNoteEditorOpen(false);
@@ -200,15 +204,15 @@ export default function WorkspaceEntry({
         onClose: () => setIsSidebarOpen(false),
         onResetSearch: () => notes.setSearchText(""),
         onSelectBoard: handleSelectBoard,
-        onDeleteBoard: handleDeleteBoard,
+        onDeleteBoard: boards.requestDeleteBoard,
         onShareBoard: boards.handleShareBoard,
         onCopyShareLink: boards.handleCopyExistingShareLink,
-        onRevokeShareLink: boards.handleRevokeShareLink,
+        onRevokeShareLink: boards.requestRevokeShareLink,
         onShowBoardAccess: handleShowBoardAccess,
         onVerificationRequired: () => {
           pushToast("info", "Verify your email to manage sharing and collaborators");
         },
-        onCreateBoard: boards.handleCreateBoard,
+        onCreateBoard: boards.requestCreateBoard,
         onDeleteDemoWorkspace: handleOpenDeleteDemoWorkspace,
       }}
       content={{
@@ -232,12 +236,16 @@ export default function WorkspaceEntry({
         draftTitle: notes.draftTitle,
         draftContent: notes.draftContent,
         lastSavedAt: notes.lastSavedAt,
+        saveState: notes.saveState,
+        hasSaveConflict: notes.saveConflict !== null,
+        titleFocusNoteId: notes.titleFocusNoteId,
+        isSearchActive: notes.searchText.trim().length > 0,
         isDeleting: notes.isDeleting,
         onSearchTextChange: notes.setSearchText,
         onRefreshBoards: boards.loadBoards,
         onCloseBoardAccess: () => setAccessBoardId(null),
         onUpdateCollaboratorPermission: boards.handleUpdateCollaboratorPermission,
-        onRemoveCollaborator: boards.handleRemoveCollaborator,
+        onRemoveCollaborator: boards.requestRemoveCollaborator,
         onSelectNote: handleSelectNote,
         onCreateNote: handleCreateNote,
         onImportNote: handleImportNote,
@@ -246,6 +254,9 @@ export default function WorkspaceEntry({
         onDraftTitleChange: notes.setDraftTitle,
         onDraftContentChange: notes.setDraftContent,
         onRequestDelete: () => notes.setShowDeleteConfirm(true),
+        onRetrySave: notes.retrySave,
+        onKeepLocalVersion: notes.keepLocalVersion,
+        onUseLatestVersion: notes.useLatestVersionAfterConflict,
       }}
       deleteDialog={{
         open: notes.showDeleteConfirm,
@@ -261,6 +272,16 @@ export default function WorkspaceEntry({
       error={demoDeleteError}
       onCancel={handleCancelDeleteDemoWorkspace}
       onConfirm={handleDeleteDemoWorkspace}
+    />
+    <BoardActionDialogs
+      action={boards.boardAction}
+      isSubmitting={boards.isBoardActionSubmitting}
+      error={boards.boardActionError}
+      onClose={boards.closeBoardAction}
+      onSubmit={handleConfirmBoardAction}
+      onCreateNameChange={boards.setCreateBoardName}
+      onInviteEmailChange={boards.setInviteEmail}
+      onInvitePermissionChange={boards.setInvitePermission}
     />
     </>
   );

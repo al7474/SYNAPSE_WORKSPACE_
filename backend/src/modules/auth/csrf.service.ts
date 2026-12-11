@@ -58,8 +58,10 @@ export function isCsrfTokenValid(
   );
 }
 
+export const CSRF_COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
 export function serializeCsrfCookie(token: string, secure: boolean): string {
-  return `${CSRF_COOKIE_NAME}=${encodeURIComponent(token)}; Max-Age=3600; Path=/; SameSite=${secure ? "None" : "Lax"}${secure ? "; Secure" : ""}`;
+  return `${CSRF_COOKIE_NAME}=${encodeURIComponent(token)}; Max-Age=${CSRF_COOKIE_MAX_AGE_SECONDS}; Path=/; SameSite=${secure ? "None" : "Lax"}${secure ? "; Secure" : ""}`;
 }
 
 export function setCsrfCookie(response: ServerResponse, token: string, secure: boolean): void {

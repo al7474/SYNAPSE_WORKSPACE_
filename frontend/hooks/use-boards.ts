@@ -4,21 +4,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   accessSharedBoard,
   createBoard as createBoardRequest,
-  createShareLink as createShareLinkRequest,
   deleteBoard as deleteBoardRequest,
-  listBoardCollaborators,
   listBoards,
-  removeBoardCollaborator as removeBoardCollaboratorRequest,
-  revokeShareLink as revokeShareLinkRequest,
-  setBoardCollaborator as setBoardCollaboratorRequest,
 } from "@/lib/boards-api";
-import { buildShareLink, mergeBoards } from "@/lib/board-utils";
-import type {
-  Board,
-  BoardCollaborator,
-  BoardPermission,
-  ToastKind,
-} from "@/types/workspace";
+import { mergeBoards } from "@/lib/board-utils";
+import { useBoardActionDialog } from "@/hooks/use-board-action-dialog";
+import { useBoardSharing } from "@/hooks/use-board-sharing";
+import type { Board, BoardPermission, ToastKind } from "@/types/workspace";
+
+export type { BoardAction } from "@/hooks/use-board-action-dialog";
 
 type UseBoardsOptions = {
   sessionId: string;
@@ -53,9 +47,21 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
   const [isBoardsLoading, setIsBoardsLoading] = useState(false);
   const [isCreatingBoard, setIsCreatingBoard] = useState(false);
   const [deletingBoardId, setDeletingBoardId] = useState<string | null>(null);
-  const [collaborators, setCollaborators] = useState<BoardCollaborator[]>([]);
-  const [isCollaboratorsLoading, setIsCollaboratorsLoading] = useState(false);
-  const [collaboratorActionEmail, setCollaboratorActionEmail] = useState<string | null>(null);
+  const boardActionDialog = useBoardActionDialog({ onStatusChange, pushToast });
+  const {
+    boardAction,
+    boardActionError,
+    isBoardActionSubmitting,
+    setBoardAction,
+    setBoardActionError,
+    setIsBoardActionSubmitting,
+    reportBoardActionFailure,
+    closeBoardAction,
+    setCreateBoardName,
+    setInviteEmail,
+    setInvitePermission,
+    resetBoardAction,
+  } = boardActionDialog;
 
   const activeBoard = useMemo(
     () => boards.find((board) => board.id === activeBoardId) || null,
@@ -98,30 +104,37 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     }
   }, [activeBoardId, onStatusChange, sessionId]);
 
-  const loadCollaborators = useCallback(async () => {
-    if (!canManageSharing || !activeBoard || activeBoard.ownerId !== sessionId) {
-      setCollaborators([]);
-      return;
-    }
-
-    setIsCollaboratorsLoading(true);
-
-    try {
-      setCollaborators(await listBoardCollaborators(activeBoard.id));
-    } catch (error) {
-      onStatusChange(error instanceof Error ? error.message : "Unable to load collaborators");
-    } finally {
-      setIsCollaboratorsLoading(false);
-    }
-  }, [activeBoard, canManageSharing, onStatusChange, sessionId]);
-
   useEffect(() => {
     void loadBoards();
   }, [loadBoards]);
 
-  useEffect(() => {
-    void loadCollaborators();
-  }, [loadCollaborators]);
+  const {
+    collaborators,
+    isCollaboratorsLoading,
+    collaboratorActionEmail,
+    loadCollaborators,
+    handleShareBoard,
+    handleCopyExistingShareLink,
+    requestRevokeShareLink,
+    submitRevokeShareLink,
+    requestGrantAccessByEmail,
+    submitGrantAccessByEmail,
+    handleUpdateCollaboratorPermission,
+    requestRemoveCollaborator,
+    submitRemoveCollaborator,
+    resetSharing,
+  } = useBoardSharing({
+    sessionId,
+    canManageSharing,
+    activeBoard,
+    activeBoardId,
+    setBoards,
+    setActiveShareToken,
+    setActivePermission,
+    dialog: boardActionDialog,
+    onStatusChange,
+    pushToast,
+  });
 
   useEffect(() => {
     if (!sessionId || boards.length === 0) {
@@ -166,47 +179,56 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     [sessionId]
   );
 
-  const handleCreateBoard = useCallback(async () => {
-    const name = window.prompt("Board name", "Product roadmap");
+  const requestCreateBoard = useCallback(() => {
+    setBoardActionError("");
+    setBoardAction({ kind: "create", name: "Product roadmap" });
+  }, [setBoardAction, setBoardActionError]);
 
-    if (!name?.trim()) {
-      return;
-    }
+  const submitCreateBoard = useCallback(
+    async (name: string) => {
+      const trimmedName = name.trim();
 
-    setIsCreatingBoard(true);
+      if (!trimmedName) {
+        setBoardActionError("Board name is required");
+        return;
+      }
 
-    try {
-      const createdBoard = await createBoardRequest(name.trim());
+      setIsCreatingBoard(true);
 
-      setBoards((previousBoards) => [createdBoard, ...previousBoards]);
-      setActiveBoardId(createdBoard.id);
-      setActiveShareToken(null);
-      setActivePermission("edit");
-      onStatusChange("Board created");
-      pushToast("success", "Board created");
-    } catch (error) {
-      onStatusChange(error instanceof Error ? error.message : "Create board failed");
-      pushToast("error", "Unable to create board");
-    } finally {
-      setIsCreatingBoard(false);
-    }
-  }, [onStatusChange, pushToast, sessionId]);
+      try {
+        const createdBoard = await createBoardRequest(trimmedName);
 
-  const handleDeleteBoard = useCallback(
-    async (boardToDelete: Board) => {
+        setBoards((previousBoards) => [createdBoard, ...previousBoards]);
+        setActiveBoardId(createdBoard.id);
+        setActiveShareToken(null);
+        setActivePermission("edit");
+        setBoardAction(null);
+        onStatusChange("Board created");
+        pushToast("success", "Board created");
+      } catch (error) {
+        reportBoardActionFailure(error, "Create board failed", "Unable to create board");
+      } finally {
+        setIsCreatingBoard(false);
+      }
+    },
+    [onStatusChange, pushToast, reportBoardActionFailure, setBoardAction, setBoardActionError]
+  );
+
+  const requestDeleteBoard = useCallback(
+    (boardToDelete: Board) => {
       if (boardToDelete.ownerId !== sessionId) {
         pushToast("info", "Only board owner can delete this board");
         return;
       }
 
-      const shouldDelete = window.confirm(
-        `Delete board "${boardToDelete.name}"? This will permanently delete the board and all notes inside it.`
-      );
+      setBoardActionError("");
+      setBoardAction({ kind: "delete", board: boardToDelete });
+    },
+    [pushToast, sessionId, setBoardAction, setBoardActionError]
+  );
 
-      if (!shouldDelete) {
-        return;
-      }
-
+  const submitDeleteBoard = useCallback(
+    async (boardToDelete: Board) => {
       setDeletingBoardId(boardToDelete.id);
 
       try {
@@ -229,267 +251,67 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
           await loadBoards();
         }
 
+        setBoardAction(null);
         onStatusChange("Board deleted");
         pushToast("success", "Board and related notes deleted");
       } catch (error) {
-        onStatusChange(error instanceof Error ? error.message : "Delete board failed");
-        pushToast("error", "Unable to delete board");
+        reportBoardActionFailure(error, "Delete board failed", "Unable to delete board");
       } finally {
         setDeletingBoardId(null);
       }
     },
-    [activeBoardId, boards, loadBoards, onStatusChange, pushToast, sessionId]
+    [activeBoardId, boards, loadBoards, onStatusChange, pushToast, reportBoardActionFailure, setBoardAction]
   );
 
-  const handleShareBoard = useCallback(async (boardToShare?: Board, permission: BoardPermission = "view") => {
-    const targetBoard = boardToShare ?? activeBoard;
-
-    if (!targetBoard) {
+  const submitBoardAction = useCallback(async () => {
+    if (!boardAction || isBoardActionSubmitting) {
       return;
     }
 
-    if (!canManageSharing) {
-      pushToast("info", "Verify your email to create share links");
-      return;
-    }
-
-    if (targetBoard.ownerId !== sessionId) {
-      pushToast("info", "Only board owner can regenerate share links");
-      return;
-    }
+    setBoardActionError("");
+    setIsBoardActionSubmitting(true);
 
     try {
-      const shareToken = await createShareLinkRequest(targetBoard.id, permission);
-
-      const link = buildShareLink(shareToken);
-      await navigator.clipboard.writeText(link);
-
-      setBoards((previousBoards) =>
-        previousBoards.map((board) =>
-          board.id === targetBoard.id
-              ? {
-                  ...board,
-                  shareLinkActive: true,
-                  shareToken,
-                  sharePermission: permission,
-                }
-            : board
-        )
-      );
-
-      pushToast("success", "Share link copied to clipboard");
-      onStatusChange(`Share link ready (${permission})`);
-    } catch (error) {
-      onStatusChange(error instanceof Error ? error.message : "Share link failed");
-      pushToast("error", "Unable to create share link");
+      switch (boardAction.kind) {
+        case "create":
+          await submitCreateBoard(boardAction.name);
+          break;
+        case "delete":
+          await submitDeleteBoard(boardAction.board);
+          break;
+        case "revoke-share-link":
+          await submitRevokeShareLink(boardAction.board);
+          break;
+        case "invite-collaborator":
+          await submitGrantAccessByEmail(boardAction.board, boardAction.email, boardAction.permission);
+          break;
+        case "remove-collaborator":
+          await submitRemoveCollaborator(boardAction.board, boardAction.email);
+          break;
+      }
+    } finally {
+      setIsBoardActionSubmitting(false);
     }
-  }, [activeBoard, canManageSharing, onStatusChange, pushToast, sessionId]);
-
-  const handleCopyExistingShareLink = useCallback(async (boardToCopy?: Board) => {
-    const targetBoard = boardToCopy ?? activeBoard;
-
-    if (!canManageSharing) {
-      pushToast("info", "Verify your email to copy share links");
-      return;
-    }
-
-    if (!targetBoard?.shareToken) {
-      pushToast(
-        "info",
-        targetBoard?.shareLinkActive
-          ? "Generate a new link to copy"
-          : "This board has no share link yet"
-      );
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(buildShareLink(targetBoard.shareToken));
-      onStatusChange("Share link copied again");
-      pushToast("success", "Share link copied");
-    } catch {
-      pushToast("error", "Unable to copy share link");
-    }
-  }, [activeBoard, canManageSharing, onStatusChange, pushToast]);
-
-  const handleRevokeShareLink = useCallback(
-    async (boardToRevoke?: Board) => {
-      const targetBoard = boardToRevoke ?? activeBoard;
-
-      if (!canManageSharing) {
-        pushToast("info", "Verify your email to revoke share links");
-        return;
-      }
-
-      if (!targetBoard || targetBoard.ownerId !== sessionId) {
-        pushToast("info", "Only board owner can revoke share links");
-        return;
-      }
-
-      if (!targetBoard.shareLinkActive) {
-        pushToast("info", "This board has no active share link");
-        return;
-      }
-
-      if (!window.confirm(`Revoke the share link for "${targetBoard.name}"?`)) {
-        return;
-      }
-
-      try {
-        const revoked = await revokeShareLinkRequest(targetBoard.id);
-
-        if (!revoked) {
-          throw new Error("Share link could not be revoked");
-        }
-
-        setBoards((previousBoards) =>
-          previousBoards.map((board) =>
-            board.id === targetBoard.id
-              ? { ...board, shareLinkActive: false, shareToken: null }
-              : board
-          )
-        );
-
-        if (activeBoardId === targetBoard.id) {
-          setActiveShareToken(null);
-          setActivePermission("edit");
-        }
-
-        onStatusChange("Share link revoked");
-        pushToast("success", "Share link revoked");
-      } catch (error) {
-        onStatusChange(error instanceof Error ? error.message : "Unable to revoke share link");
-        pushToast("error", "Unable to revoke share link");
-      }
-    },
-    [activeBoard, activeBoardId, canManageSharing, onStatusChange, pushToast, sessionId]
-  );
-
-  const handleGrantAccessByEmail = useCallback(async () => {
-    if (!canManageSharing) {
-      pushToast("info", "Verify your email to manage collaborators");
-      return;
-    }
-
-    if (!activeBoard || activeBoard.ownerId !== sessionId) {
-      pushToast("info", "Only board owner can grant email access");
-      return;
-    }
-
-    const email = window.prompt("Collaborator email", "")?.trim().toLowerCase();
-
-    if (!email || !email.includes("@")) {
-      pushToast("error", "Please provide a valid email");
-      return;
-    }
-
-    const permissionInput = window.prompt("Permission: view or edit", "view")?.trim().toLowerCase();
-
-    if (permissionInput !== "view" && permissionInput !== "edit") {
-      pushToast("error", "Permission must be view or edit");
-      return;
-    }
-
-    const permission = permissionInput as BoardPermission;
-
-    try {
-      await setBoardCollaboratorRequest(activeBoard.id, email, permission);
-
-      pushToast("success", `Access updated for ${email}`);
-      onStatusChange(`Collaborator ${email} -> ${permission}`);
-      await loadCollaborators();
-    } catch (error) {
-      onStatusChange(error instanceof Error ? error.message : "Unable to grant access");
-      pushToast("error", "Unable to grant access");
-    }
-  }, [activeBoard, canManageSharing, loadCollaborators, onStatusChange, pushToast, sessionId]);
-
-  const handleUpdateCollaboratorPermission = useCallback(
-    async (email: string, permission: BoardPermission) => {
-      if (!canManageSharing) {
-        pushToast("info", "Verify your email to manage collaborators");
-        return;
-      }
-
-      if (!activeBoard || activeBoard.ownerId !== sessionId) {
-        pushToast("info", "Only board owner can update collaborator access");
-        return;
-      }
-
-      setCollaboratorActionEmail(email);
-
-      try {
-        const updatedCollaborator = await setBoardCollaboratorRequest(
-          activeBoard.id,
-          email,
-          permission
-        );
-
-        setCollaborators((previousCollaborators) =>
-          previousCollaborators.map((collaborator) =>
-            collaborator.email === email ? updatedCollaborator : collaborator
-          )
-        );
-        pushToast("success", `Access updated for ${email}`);
-        onStatusChange(`Collaborator ${email} -> ${permission}`);
-      } catch (error) {
-        onStatusChange(error instanceof Error ? error.message : "Unable to update collaborator access");
-        pushToast("error", "Unable to update collaborator access");
-      } finally {
-        setCollaboratorActionEmail(null);
-      }
-    },
-    [activeBoard, canManageSharing, onStatusChange, pushToast, sessionId]
-  );
-
-  const handleRemoveCollaborator = useCallback(
-    async (email: string) => {
-      if (!canManageSharing) {
-        pushToast("info", "Verify your email to manage collaborators");
-        return;
-      }
-
-      if (!activeBoard || activeBoard.ownerId !== sessionId) {
-        return;
-      }
-
-      const shouldRemove = window.confirm(`Remove ${email} from this board?`);
-
-      if (!shouldRemove) {
-        return;
-      }
-
-      setCollaboratorActionEmail(email);
-
-      try {
-        const removed = await removeBoardCollaboratorRequest(activeBoard.id, email);
-
-        if (!removed) {
-          throw new Error("Collaborator not removed");
-        }
-
-        setCollaborators((previousCollaborators) =>
-          previousCollaborators.filter((collaborator) => collaborator.email !== email)
-        );
-        pushToast("success", `Removed ${email}`);
-      } catch (error) {
-        onStatusChange(error instanceof Error ? error.message : "Unable to remove collaborator");
-        pushToast("error", "Unable to remove collaborator");
-      } finally {
-        setCollaboratorActionEmail(null);
-      }
-    },
-    [activeBoard, canManageSharing, onStatusChange, pushToast, sessionId]
-  );
+  }, [
+    boardAction,
+    isBoardActionSubmitting,
+    setBoardActionError,
+    setIsBoardActionSubmitting,
+    submitCreateBoard,
+    submitDeleteBoard,
+    submitGrantAccessByEmail,
+    submitRemoveCollaborator,
+    submitRevokeShareLink,
+  ]);
 
   const resetBoards = useCallback(() => {
     setBoards([]);
     setActiveBoardId("");
     setActiveShareToken(null);
     setActivePermission("edit");
-    setCollaborators([]);
-    setCollaboratorActionEmail(null);
-  }, []);
+    resetSharing();
+    resetBoardAction();
+  }, [resetBoardAction, resetSharing]);
 
   return {
     boards,
@@ -504,17 +326,25 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
     collaborators,
     isCollaboratorsLoading,
     collaboratorActionEmail,
+    boardAction,
+    boardActionError,
+    isBoardActionSubmitting,
     loadBoards,
     loadCollaborators,
     selectBoard,
-    handleCreateBoard,
-    handleDeleteBoard,
+    requestCreateBoard,
+    requestDeleteBoard,
     handleShareBoard,
     handleCopyExistingShareLink,
-    handleRevokeShareLink,
-    handleGrantAccessByEmail,
+    requestRevokeShareLink,
+    requestGrantAccessByEmail,
     handleUpdateCollaboratorPermission,
-    handleRemoveCollaborator,
+    requestRemoveCollaborator,
+    submitBoardAction,
+    closeBoardAction,
+    setCreateBoardName,
+    setInviteEmail,
+    setInvitePermission,
     resetBoards,
   };
 }

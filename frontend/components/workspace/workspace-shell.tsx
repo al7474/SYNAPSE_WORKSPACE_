@@ -15,13 +15,18 @@ type WorkspaceShellProps = {
   emailVerification?: ComponentProps<typeof EmailVerificationBanner>;
   header: ComponentProps<typeof WorkspaceHeader>;
   sidebar: ComponentProps<typeof WorkspaceSidebar>;
-  content: ComponentProps<typeof WorkspaceContent>;
+  content: ComponentProps<typeof WorkspaceContent> & {
+    searchText: string;
+    onSearchTextChange: (value: string) => void;
+  };
   searchSummary: ComponentProps<typeof SearchSummaryPanel>;
   deleteDialog: ComponentProps<typeof DeleteNoteDialog>;
   toasts: ComponentProps<typeof ToastViewport>["toasts"];
 };
 
 export function WorkspaceShell({ emailVerification, header, sidebar, content, searchSummary, deleteDialog, toasts }: WorkspaceShellProps) {
+  const { searchText, onSearchTextChange, ...contentProps } = content;
+
   return (
     <main className="flex h-dvh min-h-0 min-w-0 flex-col overflow-hidden bg-background font-mono text-foreground">
       <WorkspaceHeader {...header} />
@@ -31,8 +36,8 @@ export function WorkspaceShell({ emailVerification, header, sidebar, content, se
         <div className="flex h-control items-center gap-3 border border-overlay/10 bg-card-translucent/40 px-inset-lg">
           <Search size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
           <Input variant="unstyled"
-            value={content.searchText}
-            onChange={(event) => content.onSearchTextChange(event.target.value)}
+            value={searchText}
+            onChange={(event) => onSearchTextChange(event.target.value)}
             placeholder="Search boards and notes"
             aria-label="Search boards and notes"
             className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
@@ -43,7 +48,7 @@ export function WorkspaceShell({ emailVerification, header, sidebar, content, se
 
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <WorkspaceSidebar {...sidebar} />
-        <WorkspaceContent {...content} />
+        <WorkspaceContent {...contentProps} />
       </div>
 
       <DeleteNoteDialog {...deleteDialog} />

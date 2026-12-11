@@ -5,11 +5,10 @@ import { RefreshCw } from "lucide-react";
 import { BoardAccessPanel } from "@/components/workspace/board-access-panel";
 import { NoteEditorPanel } from "@/components/workspace/note-editor-panel";
 import { NotesGrid } from "@/components/workspace/notes-grid";
-import type { Board, BoardCollaborator, BoardPermission, Note, NoteReorder } from "@/types/workspace";
+import type { Board, BoardCollaborator, BoardPermission, Note, NoteReorder, NoteSaveState } from "@/types/workspace";
 import type { NoteImportSource } from "@/lib/notes-api";
 
 type WorkspaceContentProps = {
-  searchText: string;
   activeBoard: Board | null;
   currentUserEmail: string | null;
   showBoardAccess: boolean;
@@ -19,6 +18,7 @@ type WorkspaceContentProps = {
   visibleNotes: Note[];
   isLoading: boolean;
   isBoardsLoading: boolean;
+  isSearchActive: boolean;
   canEditBoard: boolean;
   canReorderNotes: boolean;
   isCreating: boolean;
@@ -29,8 +29,10 @@ type WorkspaceContentProps = {
   draftTitle: string;
   draftContent: string;
   lastSavedAt: string;
+  saveState: NoteSaveState;
+  hasSaveConflict: boolean;
+  titleFocusNoteId: string | null;
   isDeleting: boolean;
-  onSearchTextChange: (value: string) => void;
   onRefreshBoards: () => void | Promise<void>;
   onCloseBoardAccess: () => void;
   onUpdateCollaboratorPermission: (email: string, permission: BoardPermission) => void | Promise<void>;
@@ -43,10 +45,12 @@ type WorkspaceContentProps = {
   onDraftTitleChange: (value: string) => void;
   onDraftContentChange: (value: string) => void;
   onRequestDelete: () => void;
+  onRetrySave: () => void;
+  onKeepLocalVersion: () => void;
+  onUseLatestVersion: () => void;
 };
 
 export function WorkspaceContent({
-  searchText: _searchText,
   activeBoard,
   currentUserEmail,
   showBoardAccess,
@@ -56,6 +60,7 @@ export function WorkspaceContent({
   visibleNotes,
   isLoading,
   isBoardsLoading,
+  isSearchActive,
   canEditBoard,
   canReorderNotes,
   isCreating,
@@ -66,8 +71,10 @@ export function WorkspaceContent({
   draftTitle,
   draftContent,
   lastSavedAt,
+  saveState,
+  hasSaveConflict,
+  titleFocusNoteId,
   isDeleting,
-  onSearchTextChange: _onSearchTextChange,
   onRefreshBoards,
   onCloseBoardAccess,
   onUpdateCollaboratorPermission,
@@ -80,6 +87,9 @@ export function WorkspaceContent({
   onDraftTitleChange,
   onDraftContentChange,
   onRequestDelete,
+  onRetrySave,
+  onKeepLocalVersion,
+  onUseLatestVersion,
 }: WorkspaceContentProps) {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -124,18 +134,25 @@ export function WorkspaceContent({
                 draftTitle={draftTitle}
                 draftContent={draftContent}
                 lastSavedAt={lastSavedAt}
+                saveState={saveState}
+                hasSaveConflict={hasSaveConflict}
+                titleFocusNoteId={titleFocusNoteId}
                 canEditBoard={canEditBoard}
                 isDeleting={isDeleting}
                 onDraftTitleChange={onDraftTitleChange}
                 onDraftContentChange={onDraftContentChange}
                 onRequestDelete={onRequestDelete}
                 onClose={onCloseNote}
+                onRetrySave={onRetrySave}
+                onKeepLocalVersion={onKeepLocalVersion}
+                onUseLatestVersion={onUseLatestVersion}
               />
             </div>
           ) : (
             <NotesGrid
               notes={visibleNotes}
               isLoading={isLoading}
+              isSearchActive={isSearchActive}
               canEditBoard={canEditBoard}
               canReorderNotes={canReorderNotes}
               isCreating={isCreating}

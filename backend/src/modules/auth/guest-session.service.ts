@@ -5,13 +5,6 @@ export const GUEST_SESSION_COOKIE_NAME = "synapse_guest_session";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
-type GuestSessionRow = {
-  id: bigint;
-  ownerId: string;
-  expiresAt: Date;
-  revokedAt: Date | null;
-};
-
 export type GuestSession = {
   id: string;
   ownerId: string;
@@ -44,7 +37,13 @@ export function readGuestSessionToken(request: Request): string | null {
     }
 
     const value = cookie.slice(separatorIndex + 1).trim();
-    return value ? decodeURIComponent(value) : null;
+
+    try {
+      return value ? decodeURIComponent(value) : null;
+    } catch {
+      // A malformed cookie is treated as no session instead of failing every request.
+      return null;
+    }
   }
 
   return null;
@@ -141,37 +140,49 @@ export class GuestSessionService {
     });
   }
 
-  async purgeExpired(): Promise<number> {
-    return this.db.$transaction(async (transaction) => {
-      const rows: GuestSessionRow[] = await transaction.guestSession.findMany({
+  /**
+   * Purges expired demo workspaces in small batches. Each session is revoked and deleted in its own
+   * transaction, so a large backlog cannot exceed the interactive transaction timeout.
+   */
+  async purgeExpired(batchSize = 50): Promise<number> {
+    let purgedCount = 0;
+
+    for (;;) {
+      const batch = await this.db.guestSession.findMany({
         where: {
           expiresAt: { lte: new Date() },
           revokedAt: null,
         },
-        select: {
-          id: true,
-          ownerId: true,
-          expiresAt: true,
-          revokedAt: true,
-        },
+        orderBy: { expiresAt: "asc" },
+        take: batchSize,
+        select: { id: true, ownerId: true },
       });
-      let purgedCount = 0;
 
-      for (const row of rows) {
-        const claimed = await transaction.guestSession.updateMany({
-          where: { id: row.id, revokedAt: null },
-          data: { revokedAt: new Date() },
-        });
-
-        if (claimed.count === 0) {
-          continue;
-        }
-
-        await this.deleteOwnerData(transaction, row.ownerId);
-        purgedCount += 1;
+      if (batch.length === 0) {
+        return purgedCount;
       }
 
-      return purgedCount;
+      for (const row of batch) {
+        if (await this.purgeSession(row.id, row.ownerId)) {
+          purgedCount += 1;
+        }
+      }
+    }
+  }
+
+  private async purgeSession(sessionId: bigint, ownerId: string): Promise<boolean> {
+    return this.db.$transaction(async (transaction) => {
+      const claimed = await transaction.guestSession.updateMany({
+        where: { id: sessionId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+
+      if (claimed.count === 0) {
+        return false;
+      }
+
+      await this.deleteOwnerData(transaction, ownerId);
+      return true;
     });
   }
 

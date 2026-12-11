@@ -40,7 +40,9 @@ RUN apt-get update -y \
 
 WORKDIR /app
 
-COPY --from=build /app/deploy ./
+COPY --chown=node:node --from=build /app/deploy ./
+
+USER node
 
 EXPOSE 4000
 

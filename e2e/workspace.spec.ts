@@ -30,15 +30,15 @@ async function createSavedNote(page: Page, title: string, content: string): Prom
   await expect(page.getByLabel("Note title")).toHaveValue("Untitled Note");
   await page.getByLabel("Note title").fill(title);
   await noteDescription(page).fill(content);
-  await expect(page.getByTestId("autosave-status")).toHaveText(/Last saved: \d/, {
+  await expect(page.getByTestId("autosave-status")).toHaveText(/Saved at \d/, {
     timeout: 10_000,
   });
 }
 
 async function createBoardForTest(page: Page, name: string): Promise<void> {
-  const prompt = page.waitForEvent("dialog").then((dialog) => dialog.accept(name));
   await page.getByRole("button", { name: "New Board" }).click();
-  await prompt;
+  await page.locator("#board-action-name").fill(name);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
 }
 

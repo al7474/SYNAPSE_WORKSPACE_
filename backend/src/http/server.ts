@@ -93,7 +93,9 @@ function getClientIp(request: IncomingMessage, trustProxy: boolean): string {
     const forwardedFor = request.headers["x-forwarded-for"];
 
     if (typeof forwardedFor === "string" && forwardedFor.trim()) {
-      return forwardedFor.split(",")[0].trim();
+      // The trusted proxy appends the address it received. Earlier entries are client-controlled.
+      const hops = forwardedFor.split(",").map((hop) => hop.trim()).filter(Boolean);
+      return hops[hops.length - 1];
     }
   }
 
@@ -492,6 +494,21 @@ export function createBackendHttpServer(options: BackendHttpServerOptions): Serv
     }
 
     try {
+      if (request.method === "POST") {
+        // Length must be declared so the body size can be bounded before GraphQL parsing reads it.
+        const declaredLength = request.headers["content-length"];
+
+        if (!declaredLength) {
+          sendJson(response, 411, { error: "Content-Length header is required" });
+          return;
+        }
+
+        if (Number(declaredLength) > env.graphqlBodyMaxBytes) {
+          sendJson(response, 413, { error: "Request body is too large" });
+          return;
+        }
+      }
+
       yoga(request, response);
     } catch (error: unknown) {
       logger.error("graphql.request.failed", { error, requestId });

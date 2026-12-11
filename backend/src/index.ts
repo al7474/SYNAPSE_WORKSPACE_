@@ -1,4 +1,4 @@
-import { createPubSub, createYoga } from "graphql-yoga";
+import { createYoga } from "graphql-yoga";
 import { Redis } from "@upstash/redis";
 import { PrismaClient } from "@prisma/client";
 import { env } from "./config/env.js";
@@ -15,12 +15,13 @@ import {
   type RateLimiter,
 } from "./modules/auth/rate-limit.service.js";
 import { NotesService } from "./modules/notes/notes.service.js";
+import { NoteOperationLimiter } from "./modules/notes/note-operation-limiter.js";
 import { OpenRouterChatClient } from "./modules/note-import/openrouter-chat.client.js";
 import { NoteAnalysisService } from "./modules/note-import/note-analysis.js";
 import { NoteImportService } from "./modules/note-import/note-import.service.js";
 import { NoteSearchSummaryService } from "./modules/notes/note-search-summary.service.js";
 import { SubscriptionTicketService } from "./modules/subscriptions/subscription-ticket.service.js";
-import type { Note, DeletedNoteEvent } from "./modules/notes/notes.types.js";
+import { PostgresNotePubSub } from "./modules/subscriptions/postgres-note-pubsub.js";
 import { McpOAuthService } from "./modules/mcp/oauth.service.js";
 import { logger } from "./observability/logger.js";
 import {
@@ -50,10 +51,13 @@ async function bootstrap() {
           })
         )
       : new InMemoryRateLimiter(env.authRateLimitMaxKeys);
-  const pubSub = createPubSub<{
-    NOTE_UPDATED: [Note];
-    NOTE_DELETED: [DeletedNoteEvent];
-  }>();
+  const pubSub = new PostgresNotePubSub({
+    connectionString: env.databaseUrl,
+    readNote: (noteId) => notesService.findNoteForEvent(noteId),
+    notify: async (channel, payload) => {
+      await db.$executeRaw`SELECT pg_notify(${channel}, ${payload})`;
+    },
+  });
   const embeddingsService = new OpenRouterEmbeddingsService(
     env.openRouterApiKey,
     env.embeddingModel,
@@ -74,7 +78,11 @@ async function bootstrap() {
     frontendUrl: env.authFrontendUrl,
     isProduction: env.isProduction,
   });
-  const notesService = new NotesService(db, embeddingsService);
+  const notesService = new NotesService(
+    db,
+    embeddingsService,
+    new NoteOperationLimiter(rateLimiter, env.authRateLimitEnabled)
+  );
   const openRouterChatClient = new OpenRouterChatClient(env.openRouterApiKey, [
     env.chatModel,
     env.chatFallbackModel,
@@ -95,28 +103,8 @@ async function bootstrap() {
     refreshTokenTtlMs: env.mcpRefreshTokenTtlMs,
   });
 
-  function subscribe(topic: "NOTE_UPDATED"): AsyncIterable<Note>;
-  function subscribe(topic: "NOTE_DELETED"): AsyncIterable<DeletedNoteEvent>;
-  function subscribe(
-    topic: "NOTE_UPDATED" | "NOTE_DELETED"
-  ): AsyncIterable<Note | DeletedNoteEvent> {
-    if (topic === "NOTE_UPDATED") {
-      return pubSub.subscribe("NOTE_UPDATED");
-    }
-
-    return pubSub.subscribe("NOTE_DELETED");
-  }
-
   const yoga = createYoga({
-    schema: buildSchema(
-      {
-        publish: async (topic, payload) => {
-          await pubSub.publish(topic, payload);
-        },
-        subscribe,
-      },
-      subscriptionTickets
-    ),
+    schema: buildSchema(pubSub, subscriptionTickets),
     context: async ({ request }) => {
       const authSessionCookieValue = readAuthSessionToken(request);
 
@@ -191,11 +179,14 @@ async function bootstrap() {
     yoga,
   });
 
+  await pubSub.start();
+
   server.listen(env.port, () => {
     logger.info("backend.listening", {
       port: env.port,
       graphqlPath: "/graphql",
-      processLocalRealtime: true,
+      realtimeTransport: "postgres-listen-notify",
+      subscriptionTicketStore: "process-local",
     });
   });
 
@@ -234,6 +225,7 @@ async function bootstrap() {
       });
     })
       .then(async () => {
+        await pubSub.stop();
         await db.$disconnect();
         await flushSentry();
         logger.info("backend.shutdown.completed", { signal });

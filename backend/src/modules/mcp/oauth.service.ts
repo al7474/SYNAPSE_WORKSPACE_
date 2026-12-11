@@ -281,13 +281,15 @@ export class McpOAuthService {
     scope?: string;
     resource?: string;
   }): Promise<IssuedTokenPair> {
-    return this.db.$transaction(async (transaction) => {
+    const outcome = await this.db.$transaction(async (transaction): Promise<
+      { reused: true } | { reused: false; tokens: IssuedTokenPair }
+    > => {
       const tokenRow = await transaction.mcpRefreshToken.findUnique({
         where: { tokenHash: hashToken(input.refreshToken) },
         include: { client: true },
       });
 
-      if (!tokenRow || tokenRow.revokedAt || tokenRow.expiresAt.getTime() <= Date.now()) {
+      if (!tokenRow) {
         throw new McpOAuthError("invalid_grant", "Refresh token is invalid or expired");
       }
 
@@ -296,6 +298,17 @@ export class McpOAuthService {
       }
 
       const now = new Date();
+
+      if (tokenRow.revokedAt) {
+        // A rotated refresh token presented again means it was copied. Revoke the whole grant for this client and user.
+        await this.revokeGrantTokens(transaction, tokenRow.clientId, tokenRow.userId, now);
+        return { reused: true };
+      }
+
+      if (tokenRow.expiresAt.getTime() <= now.getTime()) {
+        throw new McpOAuthError("invalid_grant", "Refresh token is invalid or expired");
+      }
+
       await transaction.mcpRefreshToken.update({
         where: { id: tokenRow.id },
         data: { revokedAt: now },
@@ -318,14 +331,25 @@ export class McpOAuthService {
 
       const resource = this.assertResource(input.resource) ?? tokenRow.resource ?? null;
 
-      return this.issueTokenPair(transaction, {
-        clientRowId: tokenRow.clientId,
-        userId: tokenRow.userId,
-        scopes: narrowedScopes,
-        resource,
-      });
+      return {
+        reused: false,
+        tokens: await this.issueTokenPair(transaction, {
+          clientRowId: tokenRow.clientId,
+          userId: tokenRow.userId,
+          scopes: narrowedScopes,
+          resource,
+        }),
+      };
     });
+
+    // Thrown outside the transaction so the reuse revocation above is committed.
+    if (outcome.reused) {
+      throw new McpOAuthError("invalid_grant", "Refresh token was already used");
+    }
+
+    return outcome.tokens;
   }
+
 
   async verifyAccessToken(token: string): Promise<McpAccessTokenContext> {
     const row = await this.db.mcpAccessToken.findUnique({
@@ -362,7 +386,12 @@ export class McpOAuthService {
     });
   }
 
-  async purgeExpired(): Promise<{ codes: number; accessTokens: number; refreshTokens: number }> {
+  async purgeExpired(): Promise<{
+    codes: number;
+    accessTokens: number;
+    refreshTokens: number;
+    clients: number;
+  }> {
     const now = new Date();
     const codes = await this.db.mcpAuthorizationCode.deleteMany({
       where: { OR: [{ expiresAt: { lte: now } }, { consumedAt: { not: null } }] },
@@ -370,16 +399,43 @@ export class McpOAuthService {
     const accessTokens = await this.db.mcpAccessToken.deleteMany({
       where: { OR: [{ expiresAt: { lte: now } }, { revokedAt: { not: null } }] },
     });
+    // Revoked refresh tokens are kept until they expire so that reuse can still be detected.
     const refreshTokens = await this.db.mcpRefreshToken.deleteMany({
-      where: { OR: [{ expiresAt: { lte: now } }, { revokedAt: { not: null } }] },
+      where: { expiresAt: { lte: now } },
+    });
+    const clients = await this.db.mcpClient.deleteMany({
+      where: {
+        createdAt: { lte: new Date(now.getTime() - this.options.refreshTokenTtlMs) },
+        authorizationCodes: { none: {} },
+        accessTokens: { none: {} },
+        refreshTokens: { none: {} },
+      },
     });
 
     return {
       codes: codes.count,
       accessTokens: accessTokens.count,
       refreshTokens: refreshTokens.count,
+      clients: clients.count,
     };
   }
+
+  private async revokeGrantTokens(
+    transaction: Prisma.TransactionClient,
+    clientId: bigint,
+    userId: bigint,
+    now: Date
+  ): Promise<void> {
+    await transaction.mcpRefreshToken.updateMany({
+      where: { clientId, userId, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    await transaction.mcpAccessToken.updateMany({
+      where: { clientId, userId, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
+
 
   private async issueTokenPair(
     transaction: Prisma.TransactionClient,

@@ -4,6 +4,8 @@ export type AuthMode = "login" | "register" | "forgot-password";
 export type NotesFilter = "all" | "indexed" | "pending";
 export type ToastKind = "success" | "error" | "info";
 
+export type NoteSaveState = "idle" | "unsaved" | "saving" | "saved" | "offline" | "error" | "conflict";
+
 export type Note = {
   id: string;
   boardId: string;
@@ -11,6 +13,8 @@ export type Note = {
   content: string;
   sortOrder: number;
   embeddingPending: boolean;
+  createdAt: string;
+  updatedAt: string;
   semanticScore?: number | null;
 };
 

@@ -8,7 +8,9 @@
   - `embedding VECTOR(1024)`
   - `embedding_pending BOOLEAN NOT NULL DEFAULT FALSE`
   - `owner_id TEXT NOT NULL`
-- The embedded text is the note title, a blank line, and then the note content (`title\n\ncontent`). Creating a note, or changing its title or content, regenerates the embedding. If regeneration fails, the note keeps its previous embedding, stays `embedding_pending = true`, and remains searchable with that previous vector until the reindex worker replaces it.
+- The embedded text is the note title, a blank line, and then the note content (`title\n\ncontent`), capped at 8000 characters so long notes stay within the embedding model's input limit. Creating a note, or changing its title or content, marks it `embedding_pending = true` and saves immediately; the embedding is generated in the background and replaces the vector only when it still matches the saved title and content. If regeneration fails, the note keeps its previous embedding, stays `embedding_pending = true`, and remains searchable with that previous vector until the reindex worker replaces it.
+- Notes are ordered by `sort_order`. A new note takes the lowest value minus one, so existing notes are not renumbered. The HNSW cosine index `idx_notes_embedding_hnsw` is managed in SQL because Prisma cannot declare indexes on `vector` columns.
+- Note titles are limited to 500 characters and content to 120,000 characters. Search queries are limited to 1,000 characters.
 
 Prisma schema: `backend/prisma/schema.prisma`.
 
@@ -27,8 +29,11 @@ similarity search because Prisma cannot expose `Unsupported("vector(1024)")` fie
 
 - `frontend/app/page.tsx`: composition root. It selects the loading, authentication, or workspace experience and wires hooks to components.
 - `frontend/hooks/use-auth-session.ts`: browser session hydration, guest access, sign-in, registration, and logout state.
-- `frontend/hooks/use-boards.ts`: board loading, selection, permissions, sharing, deletion, and collaborator actions.
+- `frontend/hooks/use-boards.ts`: board loading, selection, permissions, deletion, and composition of the sharing hooks.
+- `frontend/hooks/use-board-sharing.ts`: share links and collaborator access for boards.
+- `frontend/hooks/use-board-action-dialog.ts`: confirmation dialog state shared by board create, delete, and sharing actions.
 - `frontend/hooks/use-notes.ts`: note loading, selection, filtering, creation, deletion, and feature-state orchestration.
+- `frontend/hooks/use-note-draft.ts`: editor draft state, server-version adoption that keeps unsaved edits, and conflict reload.
 - `frontend/hooks/use-note-autosave.ts`: debounced note writes and save status.
 - `frontend/hooks/use-note-search.ts`: semantic search state, debounce, and stale-request protection.
 - `frontend/hooks/use-note-subscriptions.ts`: board-scoped realtime note updates and deletions.
@@ -91,7 +96,7 @@ Keep the process entry point focused on composition rather than implementing dom
 - Account-session subscriptions authenticate with the `HttpOnly` session cookie. `EventSource` sends it with `withCredentials`, so these subscriptions need no ticket and no share token.
 - Share-link subscriptions use a subscription ticket, because `EventSource` cannot send headers. `createSubscriptionTicket` requires a session and a valid share token (sent in the POST body, never in a URL) and returns a 256-bit random ticket that is valid for 45 seconds and can be redeemed once.
 - The backend stores only the SHA-256 hash of each ticket, in process memory. A ticket is bound to one board and one event type, and the first redemption attempt consumes it whether or not it matches.
-- The subscription URL carries the board id and the ticket, never the share token. Because tickets live in process memory, they follow the same single-replica constraint as the subscription PubSub.
+- The subscription URL carries the board id and the ticket, never the share token. Note events are fanned out across backend instances through PostgreSQL `LISTEN/NOTIFY` (`PostgresNotePubSub`), which needs a direct, session-level database connection; transaction-mode poolers do not deliver notifications. Subscription tickets still live in process memory, so share-link streams require sticky routing or a single replica until tickets move to shared storage.
 - A share-link subscription re-checks both the session that issued the ticket and the link's current token hash before every event. Revoking or replacing the link ends the stream, and the browser opens a new stream with a fresh ticket only if the link is still valid.
 
 ## Security guardrails
@@ -104,8 +109,13 @@ Keep the process entry point focused on composition rather than implementing dom
 
 ### HTTP authentication controls
 
-- Authentication, guest-session, and GraphQL mutation requests require the double-submit CSRF token from `GET /auth/csrf` in the `X-CSRF-Token` header and `synapse_csrf_token` cookie. The CSRF cookie is intentionally readable by the frontend; the account and guest session cookies remain `HttpOnly`.
-- Mutating requests are checked against `FRONTEND_ORIGIN` in production, and authentication responses use `no-store` plus restrictive security headers. Configure `TRUST_PROXY=true` only when a trusted reverse proxy overwrites `X-Forwarded-For`.
+- Authentication, guest-session, and GraphQL mutation requests require the double-submit CSRF token from `GET /auth/csrf` in the `X-CSRF-Token` header and `synapse_csrf_token` cookie. The cookie lasts seven days and the frontend refreshes the token once after a 403, so an expired token does not block writes. The CSRF cookie is intentionally readable by the frontend; the account and guest session cookies remain `HttpOnly`.
+- Mutating requests are checked against `FRONTEND_ORIGIN` in production, and authentication responses use `no-store` plus restrictive security headers. Configure `TRUST_PROXY=true` only when a trusted reverse proxy appends the client address to `X-Forwarded-For`; the backend uses the last entry, which the proxy controls, and ignores client-supplied earlier entries.
+- `POST /graphql` must declare `Content-Length`, and bodies larger than `GRAPHQL_BODY_MAX_BYTES` (8 MiB by default) are rejected before parsing.
+- Costly note operations (create, update, semantic search, search summaries, document imports) have per-owner budgets. Exceeded budgets return the GraphQL error code `RATE_LIMITED`.
+- Note writes use optimistic concurrency. `updateNote` accepts `expectedUpdatedAt`; when the note changed since, the server returns `NOTE_CONFLICT` and the client keeps the local text until the user chooses to load the latest version or overwrite it. Invalid lengths return `NOTE_INPUT_INVALID`.
+- OAuth clients receive authorization only after an explicit consent step. Signing in, or an existing session cookie, never grants a client by itself. Consent and login forms carry a per-page token bound to an HttpOnly cookie on the authorization path.
+- Reusing a rotated MCP refresh token revokes every token issued to that client and user. Dynamic client registration is rate limited per IP.
 - Registration, login, guest-session creation, and email/password actions are rate limited. Local development uses the bounded in-memory adapter; production uses the atomic Upstash Redis adapter configured through `AUTH_RATE_LIMIT_STORE=upstash`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN`.
 - Authentication request bodies are capped by `AUTH_BODY_MAX_BYTES` (16 KiB by default). Production deployments must use HTTPS origins and a real email provider.
 

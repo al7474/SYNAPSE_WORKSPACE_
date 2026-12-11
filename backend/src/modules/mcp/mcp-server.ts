@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { NotesService } from "../notes/notes.service.js";
+import { NOTE_CONTENT_MAX_CHARACTERS } from "../notes/notes.validation.js";
 import type { McpAccessTokenContext, McpScope } from "./oauth.types.js";
 
 function textResult(value: unknown) {
@@ -106,7 +107,7 @@ export function createSynapseMcpServer(
       inputSchema: {
         boardId: z.string().min(1),
         title: z.string().min(1).max(500),
-        content: z.string().min(1),
+        content: z.string().min(1).max(NOTE_CONTENT_MAX_CHARACTERS),
       },
     },
     async ({ boardId, title, content }) => {
@@ -168,7 +169,7 @@ export function createSynapseMcpServer(
         boardId: z.string().min(1),
         id: z.string().min(1),
         title: z.string().min(1).max(500).optional(),
-        content: z.string().min(1).optional(),
+        content: z.string().min(1).max(NOTE_CONTENT_MAX_CHARACTERS).optional(),
       },
     },
     async ({ boardId, id, title, content }) => {

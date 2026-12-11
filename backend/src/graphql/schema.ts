@@ -16,8 +16,37 @@ import type {
   SubscriptionEventName,
   SubscriptionTicketService,
 } from "../modules/subscriptions/subscription-ticket.service.js";
+import {
+  assertSearchQuery,
+  NoteConflictError,
+  NoteInputError,
+  NoteRateLimitError,
+} from "../modules/notes/notes.validation.js";
 
 type SubscriptionAuthMode = "ticket" | "session";
+
+/** Translates domain note errors into stable GraphQL error codes that clients can act on. */
+async function withNoteErrors<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof NoteInputError) {
+      throw new GraphQLError(error.message, { extensions: { code: "NOTE_INPUT_INVALID" } });
+    }
+
+    if (error instanceof NoteConflictError) {
+      throw new GraphQLError(error.message, { extensions: { code: "NOTE_CONFLICT" } });
+    }
+
+    if (error instanceof NoteRateLimitError) {
+      throw new GraphQLError(error.message, {
+        extensions: { code: "RATE_LIMITED", retryAfterSeconds: error.retryAfterSeconds },
+      });
+    }
+
+    throw error;
+  }
+}
 
 interface GraphQLContext {
   notesService: NotesService;
@@ -93,24 +122,6 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
   /** Unverified accounts must not match board invitations by email. */
   function verifiedUserEmail(ctx: GraphQLContext): string | undefined {
     return ctx.emailVerified ? (ctx.userEmail ?? undefined) : undefined;
-  }
-
-  async function publishBoardNotes(
-    ctx: GraphQLContext,
-    sessionId: string,
-    boardId: string,
-    shareToken: string | null | undefined
-  ): Promise<void> {
-    const orderedNotes = await ctx.notesService.listNotes({
-      ownerId: sessionId,
-      userEmail: verifiedUserEmail(ctx),
-      ownerMetadata: ctx.ownerMetadata,
-      boardId,
-      shareToken: shareToken ?? undefined,
-    });
-    await Promise.all(
-      orderedNotes.map((orderedNote) => pubSub.publish("NOTE_UPDATED", orderedNote))
-    );
   }
 
   function createSubscriptionAuthorizer(
@@ -247,7 +258,7 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         revokeShareLink(boardId: ID!): Boolean!
         createNote(boardId: ID!, shareToken: String, title: String!, content: String!): Note!
         importNoteFromSource(boardId: ID!, shareToken: String, source: NoteImportSourceInput!): NoteImportResult!
-        updateNote(boardId: ID!, shareToken: String, id: ID!, title: String, content: String): Note!
+        updateNote(boardId: ID!, shareToken: String, id: ID!, title: String, content: String, expectedUpdatedAt: String): Note!
         reorderNotes(boardId: ID!, shareToken: String, noteIds: [ID!]!): [Note!]!
         deleteNote(boardId: ID!, shareToken: String, id: ID!): Boolean!
         reindexPendingEmbeddings(boardId: ID!, shareToken: String, limit: Int): Int!
@@ -298,24 +309,30 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         },
         semanticSearch: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);
-          return ctx.notesService.semanticSearch({
-            ...args,
-            ownerId: sessionId,
-            userEmail: verifiedUserEmail(ctx),
-            ownerMetadata: ctx.ownerMetadata,
-            shareToken: args.shareToken ?? undefined,
-          });
+          return withNoteErrors(() =>
+            ctx.notesService.semanticSearch({
+              ...args,
+              ownerId: sessionId,
+              userEmail: verifiedUserEmail(ctx),
+              ownerMetadata: ctx.ownerMetadata,
+              shareToken: args.shareToken ?? undefined,
+            })
+          );
         },
         searchSummary: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);
-          return ctx.noteSearchSummaryService.summarize({
-            ownerId: sessionId,
-            userEmail: verifiedUserEmail(ctx),
-            ownerMetadata: ctx.ownerMetadata,
-            boardId: args.boardId,
-            shareToken: args.shareToken ?? undefined,
-            query: args.query,
-            limit: args.limit ?? undefined,
+          return withNoteErrors(async () => {
+            assertSearchQuery(args.query);
+            await ctx.notesService.assertOperationAllowed("searchSummary", sessionId);
+            return ctx.noteSearchSummaryService.summarize({
+              ownerId: sessionId,
+              userEmail: verifiedUserEmail(ctx),
+              ownerMetadata: ctx.ownerMetadata,
+              boardId: args.boardId,
+              shareToken: args.shareToken ?? undefined,
+              query: args.query,
+              limit: args.limit ?? undefined,
+            });
           });
         },
       },
@@ -366,14 +383,17 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         },
         createNote: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);
-          const note = await ctx.notesService.createNote({
-            ...args,
-            ownerId: sessionId,
-            userEmail: verifiedUserEmail(ctx),
-            ownerMetadata: ctx.ownerMetadata,
-            shareToken: args.shareToken ?? undefined,
-          });
-          await publishBoardNotes(ctx, sessionId, args.boardId, args.shareToken);
+          const note = await withNoteErrors(() =>
+            ctx.notesService.createNote({
+              ...args,
+              ownerId: sessionId,
+              userEmail: verifiedUserEmail(ctx),
+              ownerMetadata: ctx.ownerMetadata,
+              shareToken: args.shareToken ?? undefined,
+            })
+          );
+          // New notes take the first position without renumbering others, so the new note alone is published.
+          await pubSub.publish("NOTE_UPDATED", note);
           return note;
         },
         importNoteFromSource: async (_parent, args, ctx) => {
@@ -392,6 +412,7 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
             throw error;
           }
 
+          await withNoteErrors(() => ctx.notesService.assertOperationAllowed("importNote", sessionId));
           const result = await ctx.noteImportService.importNote(
             {
               ownerId: sessionId,
@@ -402,18 +423,21 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
             },
             source
           );
-          await publishBoardNotes(ctx, sessionId, args.boardId, args.shareToken);
+          await pubSub.publish("NOTE_UPDATED", result.note);
           return result;
         },
         updateNote: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);
-          const note = await ctx.notesService.updateNote({
-            ...args,
-            ownerId: sessionId,
-            userEmail: verifiedUserEmail(ctx),
-            ownerMetadata: ctx.ownerMetadata,
-            shareToken: args.shareToken ?? undefined,
-          });
+          const note = await withNoteErrors(() =>
+            ctx.notesService.updateNote({
+              ...args,
+              ownerId: sessionId,
+              userEmail: verifiedUserEmail(ctx),
+              ownerMetadata: ctx.ownerMetadata,
+              shareToken: args.shareToken ?? undefined,
+              expectedUpdatedAt: args.expectedUpdatedAt ?? null,
+            })
+          );
           await pubSub.publish("NOTE_UPDATED", note);
           return note;
         },

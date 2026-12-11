@@ -12,6 +12,7 @@ const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_BYTES = 72;
 const INVALID_LOGIN_MESSAGE = "The credentials do not match.";
 const DUMMY_PASSWORD_HASH = "$2b$12$2c6DAXfFlGAuWN7KWB31UeY.i/eBFBHo25GE2i87JFqsnVpYihZTO";
+const LAST_ACTIVITY_WRITE_INTERVAL_MS = 60_000;
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -208,10 +209,15 @@ export class AuthService {
       return null;
     }
 
-    await this.db.authSession.update({
-      where: { id: session.id },
-      data: { lastActivityAt: now },
-    });
+    const activityWriteThreshold = new Date(now.getTime() - LAST_ACTIVITY_WRITE_INTERVAL_MS);
+
+    if (session.lastActivityAt <= activityWriteThreshold) {
+      // Conditional write: at most one activity update per interval, even under high request volume.
+      await this.db.authSession.updateMany({
+        where: { id: session.id, lastActivityAt: { lte: activityWriteThreshold } },
+        data: { lastActivityAt: now },
+      });
+    }
 
     return {
       sessionId: String(session.userId),

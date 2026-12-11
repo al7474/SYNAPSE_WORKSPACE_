@@ -23,6 +23,7 @@ import { FileUp, GripVertical, Plus } from "lucide-react";
 type NotesGridProps = {
   notes: Note[];
   isLoading: boolean;
+  isSearchActive: boolean;
   canEditBoard: boolean;
   canReorderNotes: boolean;
   isCreating: boolean;
@@ -89,6 +90,7 @@ function SortableNoteCard({
 export function NotesGrid({
   notes,
   isLoading,
+  isSearchActive,
   canEditBoard,
   canReorderNotes,
   isCreating,
@@ -194,9 +196,23 @@ export function NotesGrid({
               </Button>
             )}
 
-            {isLoading && (
-              <p className="text-xs uppercase tracking-label-lg text-muted-foreground">
-                Loading notes...
+            {isLoading &&
+              Array.from({ length: 3 }, (_, index) => (
+                <div
+                  key={index}
+                  data-testid="notes-skeleton"
+                  aria-hidden="true"
+                  className="aspect-square min-h-45 animate-pulse border border-overlay/10 bg-surface-sunken"
+                />
+              ))}
+
+            {!isLoading && notes.length === 0 && (
+              <p className="col-span-full py-6 text-xs uppercase tracking-label-lg text-muted-foreground" role="status">
+                {isSearchActive
+                  ? "No matching notes. Notes created recently may still be indexing for search."
+                  : canEditBoard
+                    ? "This board has no notes yet. Create the first goal to get started."
+                    : "This board has no notes yet."}
               </p>
             )}
 

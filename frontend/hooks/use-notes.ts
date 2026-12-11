@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createBoardNote,
   deleteBoardNote,
@@ -11,6 +11,7 @@ import {
   type NoteImportSource,
 } from "@/lib/notes-api";
 import { useNoteAutosave } from "@/hooks/use-note-autosave";
+import { useNoteDraftState, useNoteDraftSync } from "@/hooks/use-note-draft";
 import { useNoteSearch } from "@/hooks/use-note-search";
 import { useNoteSubscriptions } from "@/hooks/use-note-subscriptions";
 import type { Note, NoteReorder, NotesFilter, ToastKind } from "@/types/workspace";
@@ -34,8 +35,18 @@ export function useNotes({
 }: UseNotesOptions) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [selectedId, setSelectedId] = useState("");
-  const [draftTitle, setDraftTitle] = useState("Quick note");
-  const [draftContent, setDraftContent] = useState("Start writing your Synapse note...");
+  const [titleFocusNoteId, setTitleFocusNoteId] = useState<string | null>(null);
+  const realtimeErrorShownRef = useRef(false);
+  const draftState = useNoteDraftState();
+  const {
+    draft,
+    draftTitle,
+    draftContent,
+    setDraft,
+    setDraftTitle,
+    setDraftContent,
+    resetDraft,
+  } = draftState;
   const [notesFilter, setNotesFilter] = useState<NotesFilter>("all");
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -164,6 +175,7 @@ export function useNotes({
   }, [loadNotes]);
 
   const handleRealtimeNoteUpdated = useCallback((note: Note) => {
+    realtimeErrorShownRef.current = false;
     setNotes((previousNotes) => {
       const existingIndex = previousNotes.findIndex((item) => item.id === note.id);
       const nextNotes =
@@ -187,6 +199,12 @@ export function useNotes({
   );
 
   const handleRealtimeError = useCallback(() => {
+    // EventSource reconnects on its own, so report one interruption per disconnect instead of one per retry.
+    if (realtimeErrorShownRef.current) {
+      return;
+    }
+
+    realtimeErrorShownRef.current = true;
     pushToast("error", "Realtime connection interrupted");
   }, [pushToast]);
 
@@ -204,46 +222,26 @@ export function useNotes({
     activeShareToken,
     canEditBoard,
     selectedId,
-    selectedNote,
-    draftTitle,
-    draftContent,
+    notes,
+    draft,
     onNoteUpdated: handleRealtimeNoteUpdated,
     onStatusChange,
     pushToast,
   });
 
-  useEffect(() => {
-    if (!activeBoardId) {
-      return;
-    }
-
-    setSelectedId("");
-    setDraftTitle("Quick note");
-    setDraftContent("Start writing your Synapse note...");
-  }, [activeBoardId, activeShareToken]);
-
-  useEffect(() => {
-    if (!selectedNote) {
-      return;
-    }
-
-    setDraftTitle(selectedNote.title);
-    setDraftContent(selectedNote.content);
-  }, [selectedNote]);
-
-  useEffect(() => {
-    if (!selectedId || selectedNote) {
-      return;
-    }
-
-    const nextSelectedNote = notes[0];
-    setSelectedId(nextSelectedNote?.id || "");
-
-    if (!nextSelectedNote) {
-      setDraftTitle("");
-      setDraftContent("");
-    }
-  }, [notes, selectedId, selectedNote]);
+  const { useLatestVersionAfterConflict } = useNoteDraftSync({
+    activeBoardId,
+    activeShareToken,
+    notes,
+    selectedId,
+    selectedNote,
+    draftState,
+    autosave,
+    setNotes,
+    setSelectedId,
+    onStatusChange,
+    pushToast,
+  });
 
   const handleCreateNote = useCallback(async (): Promise<boolean> => {
     if (!activeBoardId || !canEditBoard) {
@@ -265,9 +263,8 @@ export function useNotes({
         ...previousNotes.filter((note) => note.id !== createdNote.id),
       ]);
       setSelectedId(createdNote.id);
-      setDraftTitle(createdNote.title);
-      setDraftContent(createdNote.content);
-      await loadNotes();
+      setDraft({ noteId: createdNote.id, title: createdNote.title, content: createdNote.content });
+      setTitleFocusNoteId(createdNote.id);
       onStatusChange("Note created");
       pushToast("success", "Note created");
       return true;
@@ -282,7 +279,6 @@ export function useNotes({
     activeBoardId,
     activeShareToken,
     canEditBoard,
-    loadNotes,
     onStatusChange,
     pushToast,
     sessionId,
@@ -309,9 +305,7 @@ export function useNotes({
           ...previousNotes.filter((note) => note.id !== importedNote.id),
         ]);
         setSelectedId(importedNote.id);
-        setDraftTitle(importedNote.title);
-        setDraftContent(importedNote.content);
-        await loadNotes();
+        setDraft({ noteId: importedNote.id, title: importedNote.title, content: importedNote.content });
         onStatusChange("Note imported");
 
         if (result.status === "ANALYZED") {
@@ -334,7 +328,6 @@ export function useNotes({
       activeBoardId,
       activeShareToken,
       canEditBoard,
-      loadNotes,
       onStatusChange,
       pushToast,
     ]
@@ -346,6 +339,7 @@ export function useNotes({
     }
 
     setIsDeleting(true);
+    autosave.discardPendingSave(selectedId);
     onStatusChange("Deleting note...");
 
     try {
@@ -367,8 +361,7 @@ export function useNotes({
         setSelectedId(nextNotes[0].id);
       } else {
         setSelectedId("");
-        setDraftTitle("");
-        setDraftContent("");
+        setDraft({ noteId: "", title: "", content: "" });
       }
 
       onStatusChange("Note deleted");
@@ -383,6 +376,7 @@ export function useNotes({
   }, [
     activeBoardId,
     activeShareToken,
+    autosave.discardPendingSave,
     canEditBoard,
     notes,
     onStatusChange,
@@ -395,11 +389,10 @@ export function useNotes({
   const resetNotes = useCallback(() => {
     setNotes([]);
     setSelectedId("");
-    setDraftTitle("Quick note");
-    setDraftContent("Start writing your Synapse note...");
+    resetDraft();
     search.clearSemanticResults();
     setShowDeleteConfirm(false);
-  }, [search.clearSemanticResults]);
+  }, [resetDraft, search.clearSemanticResults]);
 
   return {
     notes,
@@ -423,7 +416,9 @@ export function useNotes({
       notesFilter === "all" &&
       search.semanticResults === null &&
       search.searchText.trim().length === 0,
-    isSaving: autosave.isSaving,
+    saveState: autosave.saveState,
+    saveConflict: autosave.conflict,
+    titleFocusNoteId,
     showDeleteConfirm,
     lastSavedAt: autosave.lastSavedAt,
     setSelectedId,
@@ -441,5 +436,8 @@ export function useNotes({
     handleDeleteSelected,
     handleReorderNote,
     resetNotes,
+    retrySave: autosave.retrySave,
+    keepLocalVersion: autosave.keepLocalVersion,
+    useLatestVersionAfterConflict,
   };
 }
