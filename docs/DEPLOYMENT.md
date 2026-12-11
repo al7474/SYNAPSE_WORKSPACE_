@@ -101,7 +101,7 @@ Never place real API keys, database passwords, session tokens, or Resend credent
 
 These values have safe defaults and can be tuned by the hosting provider:
 
-- `PENDING_REINDEX_INTERVAL_MS`
+- `PENDING_REINDEX_INTERVAL_MS` (`0` disables the background reindex worker)
 - `PENDING_REINDEX_BATCH_SIZE`
 - `GUEST_SESSION_TTL_MS`
 - `GUEST_SESSION_CLEANUP_INTERVAL_MS`

@@ -58,6 +58,10 @@ function readBoolean(name: string, fallback: boolean): boolean {
 }
 
 function readPositiveInteger(name: string, fallback: number): number {
+  return readIntegerAtLeast(name, fallback, 1);
+}
+
+function readIntegerAtLeast(name: string, fallback: number, minimum: number): number {
   const value = process.env[name];
 
   if (value === undefined || value === "") {
@@ -66,8 +70,12 @@ function readPositiveInteger(name: string, fallback: number): number {
 
   const parsed = Number(value);
 
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`${name} must be a positive integer`);
+  if (!Number.isInteger(parsed) || parsed < minimum) {
+    throw new Error(
+      minimum === 1
+        ? `${name} must be a positive integer`
+        : `${name} must be an integer of at least ${minimum}`
+    );
   }
 
   return parsed;
@@ -265,7 +273,8 @@ export const env = {
   chatFallbackModel:
     process.env.OPENROUTER_CHAT_FALLBACK_MODEL || "nvidia/nemotron-3-ultra-550b-a55b:free",
   embeddingDimension,
-  pendingReindexIntervalMs: readPositiveInteger("PENDING_REINDEX_INTERVAL_MS", 15_000),
+  // 0 disables the background reindex worker (used by browser E2E runs).
+  pendingReindexIntervalMs: readIntegerAtLeast("PENDING_REINDEX_INTERVAL_MS", 15_000, 0),
   pendingReindexBatchSize: readPositiveInteger("PENDING_REINDEX_BATCH_SIZE", 20),
   guestSessionTtlMs: readPositiveInteger("GUEST_SESSION_TTL_MS", 86_400_000),
   guestSessionCleanupIntervalMs: readPositiveInteger("GUEST_SESSION_CLEANUP_INTERVAL_MS", 3_600_000),
