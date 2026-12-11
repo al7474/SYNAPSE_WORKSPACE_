@@ -73,7 +73,16 @@ export class OpenRouterChatClient {
     return this.apiKey.trim().length > 0;
   }
 
-  async complete(messages: ChatMessage[]): Promise<string> {
+  async complete(messages: ChatMessage[]): Promise<string>;
+  /**
+   * Parses each reply with `parseContent`; a reply that fails to parse is retried
+   * and then falls back to the next model, because sampled output can be malformed.
+   */
+  async complete<T>(messages: ChatMessage[], parseContent: (content: string) => T): Promise<T>;
+  async complete<T>(
+    messages: ChatMessage[],
+    parseContent?: (content: string) => T
+  ): Promise<T | string> {
     if (!this.isConfigured()) {
       throw new Error("OPENROUTER_API_KEY is not configured");
     }
@@ -83,7 +92,18 @@ export class OpenRouterChatClient {
     for (const model of this.models) {
       for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
         try {
-          return await this.requestCompletion(model, messages);
+          const content = await this.requestCompletion(model, messages);
+
+          if (!parseContent) {
+            return content;
+          }
+
+          try {
+            return parseContent(content);
+          } catch (parseError) {
+            const reason = parseError instanceof Error ? parseError.message : "unknown error";
+            throw new ChatRequestError(`Model ${model} returned an unusable reply: ${reason}`, true);
+          }
         } catch (error) {
           lastError = error;
 
@@ -110,7 +130,9 @@ export class OpenRouterChatClient {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({ model, messages, temperature: 0.2 }),
+        // Free reasoning models spend most of their budget thinking (16-60s) and
+        // still emit malformed JSON; these tasks do not need chain-of-thought.
+        body: JSON.stringify({ model, messages, temperature: 0.2, reasoning: { enabled: false } }),
         signal: controller.signal,
       });
 

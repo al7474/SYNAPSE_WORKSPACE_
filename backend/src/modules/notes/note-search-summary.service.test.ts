@@ -45,7 +45,7 @@ test("sends matching notes to the model as data and returns its trimmed summary"
       },
     },
     {
-      complete: async (messages) => {
+      complete: async (messages: ChatMessage[]) => {
         sentMessages = messages;
         return "  Rotate the secrets.  ";
       },

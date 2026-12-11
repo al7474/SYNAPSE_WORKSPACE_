@@ -261,9 +261,9 @@ export const env = {
   openRouterApiUrl,
   embeddingModel:
     process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3.5-embed-1b:free",
-  chatModel: process.env.OPENROUTER_CHAT_MODEL || "google/gemma-4-31b-it:free",
+  chatModel: process.env.OPENROUTER_CHAT_MODEL || "nvidia/nemotron-3.5-lightning:free",
   chatFallbackModel:
-    process.env.OPENROUTER_CHAT_FALLBACK_MODEL || "nvidia/nemotron-3.5-lightning:free",
+    process.env.OPENROUTER_CHAT_FALLBACK_MODEL || "nvidia/nemotron-3-ultra-550b-a55b:free",
   embeddingDimension,
   pendingReindexIntervalMs: readPositiveInteger("PENDING_REINDEX_INTERVAL_MS", 15_000),
   pendingReindexBatchSize: readPositiveInteger("PENDING_REINDEX_BATCH_SIZE", 20),

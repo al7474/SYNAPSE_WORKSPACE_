@@ -37,14 +37,14 @@ function createNotesDouble(options: { accessDenied?: boolean } = {}) {
 function createChatDouble(response: string | Error) {
   let calls = 0;
   const chatClient = {
-    complete: async () => {
+    complete: async <T>(_messages: ChatMessage[], parseContent?: (content: string) => T) => {
       calls += 1;
 
       if (response instanceof Error) {
         throw response;
       }
 
-      return response;
+      return parseContent ? parseContent(response) : response;
     },
   };
 
@@ -178,4 +178,26 @@ test("falls back to the next chat model when the primary keeps failing", async (
 
   assert.equal(await client.complete([{ role: "user", content: "hi" }] as ChatMessage[]), "done");
   assert.deepEqual(requestedModels, ["primary/model", "primary/model", "backup/model"]);
+});
+
+test("retries malformed analysis JSON and disables model reasoning", async () => {
+  const requestBodies: Array<{ model: string; reasoning?: { enabled: boolean } }> = [];
+  const replies = [
+    '{"title":"Plan","goals":[{"title":"Ship","subtasks":["Deploy"]]}',
+    '{"title":"Plan","goals":[{"title":"Ship","subtasks":["Deploy"]}]}',
+  ];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    requestBodies.push(JSON.parse(String(init?.body)));
+    return chatResponse(replies[requestBodies.length - 1] ?? "");
+  };
+  const client = new OpenRouterChatClient("test-key", ["primary/model"], {
+    fetchImpl,
+    retryDelayMs: 0,
+  });
+
+  const analysis = await new NoteAnalysisService(client).analyzeDocument("Ship it");
+
+  assert.deepEqual(analysis.goals, [{ title: "Ship", subtasks: ["Deploy"] }]);
+  assert.equal(requestBodies.length, 2);
+  assert.deepEqual(requestBodies[0].reasoning, { enabled: false });
 });
