@@ -19,7 +19,8 @@ import { NoteOperationLimiter } from "./modules/notes/note-operation-limiter.js"
 import { OpenRouterChatClient } from "./modules/note-import/openrouter-chat.client.js";
 import { NoteAnalysisService } from "./modules/note-import/note-analysis.js";
 import { NoteImportService } from "./modules/note-import/note-import.service.js";
-import { NoteSearchSummaryService } from "./modules/notes/note-search-summary.service.js";
+import { WorkspaceAgentService } from "./modules/notes/workspace-agent.service.js";
+import { WorkspaceSearchService } from "./modules/notes/workspace-search.service.js";
 import { SubscriptionTicketService } from "./modules/subscriptions/subscription-ticket.service.js";
 import { PostgresNotePubSub } from "./modules/subscriptions/postgres-note-pubsub.js";
 import { McpOAuthService } from "./modules/mcp/oauth.service.js";
@@ -83,15 +84,20 @@ async function bootstrap() {
     embeddingsService,
     new NoteOperationLimiter(rateLimiter, env.authRateLimitEnabled)
   );
-  const openRouterChatClient = new OpenRouterChatClient(env.openRouterApiKey, [
-    env.chatModel,
-    env.chatFallbackModel,
-  ]);
+  const openRouterChatClient = new OpenRouterChatClient(
+    env.openRouterApiKey,
+    [env.chatModel, env.chatFallbackModel],
+    { endpoint: env.openRouterChatApiUrl }
+  );
   const noteImportService = new NoteImportService(
     notesService,
     new NoteAnalysisService(openRouterChatClient)
   );
-  const noteSearchSummaryService = new NoteSearchSummaryService(notesService, openRouterChatClient);
+  const workspaceSearchService = new WorkspaceSearchService(notesService);
+  const workspaceAgentService = new WorkspaceAgentService(
+    workspaceSearchService,
+    openRouterChatClient
+  );
   const subscriptionTickets = new SubscriptionTicketService({
     ttlMs: 45_000,
     maxPendingTickets: 10_000,
@@ -114,7 +120,8 @@ async function bootstrap() {
         return {
           notesService,
           noteImportService,
-          noteSearchSummaryService,
+          workspaceAgentService,
+          workspaceSearchService,
           sessionId: authSession?.user.id ?? null,
           userEmail: authSession?.user.email ?? null,
           emailVerified: Boolean(authSession?.user.emailVerifiedAt),
@@ -137,7 +144,8 @@ async function bootstrap() {
         return {
           notesService,
           noteImportService,
-          noteSearchSummaryService,
+          workspaceAgentService,
+          workspaceSearchService,
           sessionId: guestSession?.ownerId ?? null,
           userEmail: null as string | null,
           emailVerified: false,
@@ -152,7 +160,8 @@ async function bootstrap() {
       return {
         notesService,
         noteImportService,
-        noteSearchSummaryService,
+        workspaceAgentService,
+        workspaceSearchService,
         sessionId: null,
         userEmail: null as string | null,
         emailVerified: false,

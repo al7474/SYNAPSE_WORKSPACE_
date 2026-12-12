@@ -97,6 +97,32 @@ export interface ListNotesInput {
   shareToken?: string;
 }
 
+export interface WorkspaceSearchInput extends AccessIdentity {
+  /** Each query is embedded separately; notes keep the best score any query gave them. */
+  queries: string[];
+  /** Includes a board opened through a share link that is not in the owner's board list. */
+  shareToken?: string;
+  limit?: number;
+  minSimilarity?: number;
+}
+
+export interface ProjectSearchResult {
+  board: Board;
+  score: number;
+  nameMatched: boolean;
+  relatedNoteCount: number;
+  relatedNoteTitles: string[];
+  goalCount: number;
+  completedGoalCount: number;
+}
+
+export interface WorkspaceSearchResult {
+  projects: ProjectSearchResult[];
+  notes: Note[];
+  /** False when the query embedding failed; projects are then matched by name only. */
+  semanticSearchAvailable: boolean;
+}
+
 export interface ReorderNotesInput extends ListNotesInput {
   noteIds: string[];
 }

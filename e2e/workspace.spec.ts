@@ -43,7 +43,7 @@ async function createBoardForTest(page: Page, name: string): Promise<void> {
 }
 
 async function selectBoardForTest(page: Page, name: string): Promise<void> {
-  const boardHeader = page.getByText(new RegExp(`^${name} / \\d+ notes$`));
+  const boardHeader = page.getByText(new RegExp(`^${name} / \\d+ notes?$`));
 
   if (await boardHeader.count() > 0) {
     return;
@@ -317,17 +317,34 @@ test("reorders a note from its labeled handle and persists the drop position", a
   }
 });
 
-test("returns semantically matching notes for a search query", async ({ page }) => {
+test("answers a workspace assistant question with a citation that opens the note", async ({ page }) => {
   await enterDemo(page);
   try {
     await createSavedNote(page, "Semantic roadmap", "launch roadmap");
     await page.getByRole("button", { name: "Close note and return to board" }).click();
+    await createBoardForTest(page, "Unrelated board");
+    await selectBoardForTest(page, "Unrelated board");
 
-    const searchInput = page.getByRole("textbox", { name: "Search boards and notes" });
-    await searchInput.fill("launch roadmap");
+    const questionInput = page.getByRole("textbox", { name: "Ask the workspace assistant" });
+    await questionInput.fill("launch roadmap");
+    await questionInput.press("Enter");
 
-    const matchingCard = page.getByTestId("note-card").filter({ hasText: "Semantic roadmap" });
-    await expect(matchingCard).toBeVisible({ timeout: 10_000 });
+    const panel = page.getByTestId("workspace-agent-panel");
+    const turn = panel.getByTestId("agent-turn").first();
+    await expect(turn).toContainText("Mock assistant answer: the most related note is Semantic roadmap", {
+      timeout: 15_000,
+    });
+    await expect(turn).toContainText("Searched for: launch roadmap");
+    await expect(turn.getByTestId("project-search-card").first()).toContainText("1 related note");
+
+    await turn.getByRole("button", { name: "Open source 1: Semantic roadmap" }).click();
+    await expect(page.getByLabel("Note title")).toHaveValue("Semantic roadmap");
+
+    await page.getByRole("button", { name: "Close note and return to board" }).click();
+    await expect(panel.getByTestId("agent-turn")).toHaveCount(1);
+
+    await panel.getByRole("button", { name: "Back to board" }).click();
+    await expect(panel).toHaveCount(0);
   } finally {
     await deleteDemoWorkspace(page);
   }

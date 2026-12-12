@@ -169,32 +169,34 @@ const sentryDsn = process.env.SENTRY_DSN?.trim() || "";
 const sentryEnvironment = process.env.SENTRY_ENVIRONMENT?.trim() || nodeEnvironment;
 const sentryRelease = process.env.SENTRY_RELEASE?.trim() || "";
 const defaultOpenRouterApiUrl = "https://openrouter.ai/api/v1/embeddings";
+const defaultOpenRouterChatApiUrl = "https://openrouter.ai/api/v1/chat/completions";
 const embeddingDimension = readPositiveInteger("OPENROUTER_EMBEDDING_DIMENSION", 1024);
 
-function readOpenRouterApiUrl(): string {
-  const value = process.env.OPENROUTER_API_URL?.trim() || defaultOpenRouterApiUrl;
-  const parsed = parseUrl("OPENROUTER_API_URL", value);
+function readOpenRouterUrl(variableName: string, defaultUrl: string): string {
+  const value = process.env[variableName]?.trim() || defaultUrl;
+  const parsed = parseUrl(variableName, value);
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("OPENROUTER_API_URL must use HTTP or HTTPS");
+    throw new Error(`${variableName} must use HTTP or HTTPS`);
   }
 
   if (isProduction && parsed.protocol !== "https:") {
-    throw new Error("OPENROUTER_API_URL must use HTTPS in production");
+    throw new Error(`${variableName} must use HTTPS in production`);
   }
 
   if (!isProduction && parsed.protocol === "http:") {
     const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
 
     if (!localHosts.has(parsed.hostname)) {
-      throw new Error("HTTP OPENROUTER_API_URL is only allowed for a local development host");
+      throw new Error(`HTTP ${variableName} is only allowed for a local development host`);
     }
   }
 
   return parsed.toString();
 }
 
-const openRouterApiUrl = readOpenRouterApiUrl();
+const openRouterApiUrl = readOpenRouterUrl("OPENROUTER_API_URL", defaultOpenRouterApiUrl);
+const openRouterChatApiUrl = readOpenRouterUrl("OPENROUTER_CHAT_API_URL", defaultOpenRouterChatApiUrl);
 
 if (embeddingDimension !== 1024) {
   throw new Error("OPENROUTER_EMBEDDING_DIMENSION must be 1024 to match PostgreSQL vector(1024)");
@@ -267,6 +269,7 @@ export const env = {
   databaseUrl: requireEnv("DATABASE_URL"),
   openRouterApiKey,
   openRouterApiUrl,
+  openRouterChatApiUrl,
   embeddingModel:
     process.env.OPENROUTER_EMBEDDING_MODEL || "nvidia/nemotron-3.5-embed-1b:free",
   chatModel: process.env.OPENROUTER_CHAT_MODEL || "nvidia/nemotron-3.5-lightning:free",

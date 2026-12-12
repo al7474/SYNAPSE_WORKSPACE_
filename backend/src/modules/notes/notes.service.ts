@@ -16,6 +16,7 @@ import type {
   UpdateNoteInput,
 } from "./notes.types.js";
 import { BoardsService } from "./boards.service.js";
+import { isGoalComplete } from "./goal-progress.js";
 import { parseId, requireBoardAccess } from "./board-access.js";
 import {
   assertNoteContent,
@@ -428,8 +429,87 @@ export class NotesService {
     const limit = Math.max(1, Math.min(input.limit ?? 5, 20));
     const minSimilarity = Math.max(0, Math.min(input.minSimilarity ?? 0.55, 1));
     const embedding = await this.embeddingsService.generateEmbedding(input.query);
-    const vectorLiteral = this.toPgvectorLiteral(embedding);
-    const boardId = parseId(input.boardId, "Board");
+
+    return this.querySimilarNotes(
+      [parseId(input.boardId, "Board")],
+      this.toPgvectorLiteral(embedding),
+      limit,
+      minSimilarity
+    );
+  }
+
+  /**
+   * Ranks notes across several boards by semantic similarity. Callers must authorize every
+   * board id beforehand. Returns null when the query embedding cannot be generated so callers
+   * can degrade gracefully instead of failing the whole search.
+   */
+  async searchNotesInAuthorizedBoards(
+    boardIds: string[],
+    query: string,
+    limit: number,
+    minSimilarity: number
+  ): Promise<Note[] | null> {
+    if (boardIds.length === 0) {
+      return [];
+    }
+
+    let embedding: number[];
+
+    try {
+      embedding = await this.embeddingsService.generateEmbedding(query);
+    } catch (error) {
+      logger.warn("search.query_embedding_failed", { error });
+      return null;
+    }
+
+    return this.querySimilarNotes(
+      boardIds.map((boardId) => parseId(boardId, "Board")),
+      this.toPgvectorLiteral(embedding),
+      limit,
+      minSimilarity
+    );
+  }
+
+  /** Counts goals (notes) and completed goals per board; callers must authorize the board ids. */
+  async summarizeBoardGoals(
+    boardIds: string[]
+  ): Promise<Map<string, { goalCount: number; completedGoalCount: number }>> {
+    const progress = new Map<string, { goalCount: number; completedGoalCount: number }>(
+      boardIds.map((boardId) => [boardId, { goalCount: 0, completedGoalCount: 0 }])
+    );
+
+    if (boardIds.length === 0) {
+      return progress;
+    }
+
+    const notes = await this.db.note.findMany({
+      where: { boardId: { in: boardIds.map((boardId) => parseId(boardId, "Board")) } },
+      select: { boardId: true, content: true },
+    });
+
+    for (const note of notes) {
+      const boardProgress = progress.get(note.boardId.toString());
+
+      if (!boardProgress) {
+        continue;
+      }
+
+      boardProgress.goalCount += 1;
+
+      if (isGoalComplete(note.content)) {
+        boardProgress.completedGoalCount += 1;
+      }
+    }
+
+    return progress;
+  }
+
+  private async querySimilarNotes(
+    boardIds: bigint[],
+    vectorLiteral: string,
+    limit: number,
+    minSimilarity: number
+  ): Promise<Note[]> {
     // HNSW scans return fewer rows once the board filter is applied; relaxed ordering keeps scanning until the limit is met.
     const [, rows] = await this.db.$transaction([
       this.db.$executeRaw`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
@@ -446,7 +526,7 @@ export class NotesService {
         "owner_id",
         (1 - ("embedding" <=> ${vectorLiteral}::vector)) AS "semantic_score"
       FROM "notes"
-      WHERE "board_id" = ${boardId}
+      WHERE "board_id" IN (${Prisma.join(boardIds)})
         AND "embedding" IS NOT NULL
         AND (1 - ("embedding" <=> ${vectorLiteral}::vector)) >= ${minSimilarity}
       ORDER BY "embedding" <=> ${vectorLiteral}::vector ASC

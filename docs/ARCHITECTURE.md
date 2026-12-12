@@ -35,13 +35,13 @@ similarity search because Prisma cannot expose `Unsupported("vector(1024)")` fie
 - `frontend/hooks/use-notes.ts`: note loading, selection, filtering, creation, deletion, and feature-state orchestration.
 - `frontend/hooks/use-note-draft.ts`: editor draft state, server-version adoption that keeps unsaved edits, and conflict reload.
 - `frontend/hooks/use-note-autosave.ts`: debounced note writes and save status.
-- `frontend/hooks/use-note-search.ts`: semantic search state, debounce, and stale-request protection.
+- `frontend/hooks/use-workspace-agent.ts`: workspace assistant conversation, follow-up history, retries, and protection against answers from a reset conversation.
 - `frontend/hooks/use-note-subscriptions.ts`: board-scoped realtime note updates and deletions.
 - `frontend/hooks/use-note-reordering.ts`: pointer and keyboard reorder behavior plus layout animation.
 - `frontend/lib/note-progress.ts`: preserves mixed BlockNote Markdown and derives completion from checklist items, using a preceding H3 as the title for an otherwise empty item.
 - `frontend/hooks/use-toasts.ts`: transient notification state and cleanup.
 - `frontend/lib/graphql-client.ts`: cookie-authenticated GraphQL transport, CSRF handling, share-link ticket requests, and subscription URL construction.
-- `frontend/lib/notes-api.ts` and `frontend/lib/boards-api.ts`: typed feature GraphQL operations used by hooks.
+- `frontend/lib/notes-api.ts`, `frontend/lib/boards-api.ts`, and `frontend/lib/workspace-agent-api.ts`: typed feature GraphQL operations used by hooks.
 - `frontend/lib/note-subscription.ts`: opens note subscriptions and reopens share-link streams with a fresh ticket.
 - `frontend/lib/session.ts`: guest and account session API calls; account identity is never persisted in local storage.
 - `frontend/components/auth/`: authentication and session-loading views.
@@ -60,6 +60,13 @@ Keep GraphQL operations in typed feature API modules and browser persistence in 
 - `backend/prisma/schema.prisma` and `backend/prisma/migrations/`: database contract and versioned schema/data changes.
 
 Keep the process entry point focused on composition rather than implementing domain behavior. Keep HTTP and GraphQL boundaries responsible for parsing and validating requests, then delegate domain decisions to typed services. Use Prisma Client directly in feature services; keep raw parameterized Prisma SQL limited to pgvector operations Prisma cannot represent.
+
+### Workspace assistant
+
+- The bar at the top of the workspace is the only workspace-wide search. It sends questions to `askWorkspaceAgent`, implemented by the read-only `backend/src/modules/notes/workspace-agent.service.ts`. The service plans up to three standalone search queries from the question and recent conversation (falling back to the raw question) and asks the OpenRouter chat models for an answer that cites the numbered notes as `[n]`. Invalid citations are removed, and a recommended project is accepted only when it is one of the returned projects. If the chat models fail, the related notes and projects are still returned with `answer: null`; when nothing is found, the answer model is not called.
+- `WorkspaceSearchService.searchMany` runs the planned queries over every board the caller can access, plus the board of an active share link. It embeds each query, runs pgvector queries across the authorized boards, merges notes by their best score, and ranks projects (boards) by the best of their name match and their related notes. Each project result includes goal progress derived with `backend/src/modules/notes/goal-progress.ts`, which mirrors `frontend/lib/note-progress.ts`.
+- If every query embedding fails, the search returns name-matched projects only and sets `semanticSearchAvailable` to `false` so the UI can explain the degraded result.
+- The board-scoped `semanticSearch` query remains for the MCP server and smoke scripts.
 
 ## Local infrastructure commands
 
@@ -112,7 +119,7 @@ Keep the process entry point focused on composition rather than implementing dom
 - Authentication, guest-session, and GraphQL mutation requests require the double-submit CSRF token from `GET /auth/csrf` in the `X-CSRF-Token` header and `synapse_csrf_token` cookie. The cookie lasts seven days and the frontend refreshes the token once after a 403, so an expired token does not block writes. The CSRF cookie is intentionally readable by the frontend; the account and guest session cookies remain `HttpOnly`.
 - Mutating requests are checked against `FRONTEND_ORIGIN` in production, and authentication responses use `no-store` plus restrictive security headers. Configure `TRUST_PROXY=true` only when a trusted reverse proxy appends the client address to `X-Forwarded-For`; the backend uses the last entry, which the proxy controls, and ignores client-supplied earlier entries.
 - `POST /graphql` must declare `Content-Length`, and bodies larger than `GRAPHQL_BODY_MAX_BYTES` (8 MiB by default) are rejected before parsing.
-- Costly note operations (create, update, semantic search, search summaries, document imports) have per-owner budgets. Exceeded budgets return the GraphQL error code `RATE_LIMITED`.
+- Costly note operations (create, update, semantic search, workspace assistant questions, document imports) have per-owner budgets. Exceeded budgets return the GraphQL error code `RATE_LIMITED`.
 - Note writes use optimistic concurrency. `updateNote` accepts `expectedUpdatedAt`; when the note changed since, the server returns `NOTE_CONFLICT` and the client keeps the local text until the user chooses to load the latest version or overwrite it. Invalid lengths return `NOTE_INPUT_INVALID`.
 - OAuth clients receive authorization only after an explicit consent step. Signing in, or an existing session cookie, never grants a client by itself. Consent and login forms carry a per-page token bound to an HttpOnly cookie on the authorization path.
 - Reusing a rotated MCP refresh token revokes every token issued to that client and user. Dynamic client registration is rate limited per IP.

@@ -88,67 +88,6 @@ export async function updateNote(input: BoardNotesInput & {
   return data.updateNote;
 }
 
-export async function searchBoardNotes(input: BoardNotesInput & {
-  query: string;
-  limit: number;
-  minSimilarity: number;
-}): Promise<Note[]> {
-  const data = await graphQLRequest<{ semanticSearch: Note[] }>(
-    `
-    query SemanticSearch($boardId: ID!, $shareToken: String, $query: String!, $limit: Int, $minSimilarity: Float) {
-      semanticSearch(boardId: $boardId, shareToken: $shareToken, query: $query, limit: $limit, minSimilarity: $minSimilarity) {
-        id
-        boardId
-        title
-        content
-        sortOrder
-        embeddingPending
-        semanticScore
-        createdAt
-        updatedAt
-      }
-    }
-    `,
-    input
-  );
-
-  return data.semanticSearch;
-}
-
-export type SearchSummaryResult = {
-  summary: string | null;
-  sourceNotes: Note[];
-};
-
-export async function searchBoardSummary(input: BoardNotesInput & {
-  query: string;
-  limit: number;
-}): Promise<SearchSummaryResult> {
-  const data = await graphQLRequest<{ searchSummary: SearchSummaryResult }>(
-    `
-    query SearchSummary($boardId: ID!, $shareToken: String, $query: String!, $limit: Int) {
-      searchSummary(boardId: $boardId, shareToken: $shareToken, query: $query, limit: $limit) {
-        summary
-        sourceNotes {
-          id
-          boardId
-          title
-          content
-          sortOrder
-          embeddingPending
-          semanticScore
-          createdAt
-          updatedAt
-        }
-      }
-    }
-    `,
-    input
-  );
-
-  return data.searchSummary;
-}
-
 export async function createBoardNote(
   input: BoardNotesInput & { title: string; content: string }
 ): Promise<Note> {

@@ -1,7 +1,7 @@
 import { createRateLimitKey, type RateLimiter } from "../auth/rate-limit.service.js";
 import { NoteRateLimitError } from "./notes.validation.js";
 
-export type ProtectedNoteOperation = "createNote" | "updateNote" | "semanticSearch" | "searchSummary" | "importNote";
+export type ProtectedNoteOperation = "createNote" | "updateNote" | "semanticSearch" | "workspaceAgent" | "importNote";
 
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
@@ -11,7 +11,7 @@ const OPERATION_LIMITS: Record<ProtectedNoteOperation, { limit: number; windowMs
   createNote: { limit: 120, windowMs: TEN_MINUTES_MS },
   updateNote: { limit: 600, windowMs: TEN_MINUTES_MS },
   semanticSearch: { limit: 60, windowMs: TEN_MINUTES_MS },
-  searchSummary: { limit: 20, windowMs: ONE_HOUR_MS },
+  workspaceAgent: { limit: 20, windowMs: ONE_HOUR_MS },
   importNote: { limit: 10, windowMs: ONE_HOUR_MS },
 };
 

@@ -16,6 +16,7 @@ const backendEnvironment = {
   TRUST_PROXY: "false",
   OPENROUTER_API_KEY: "e2e-local-key",
   OPENROUTER_API_URL: "http://127.0.0.1:4010/v1/embeddings",
+  OPENROUTER_CHAT_API_URL: "http://127.0.0.1:4010/v1/chat/completions",
   PENDING_REINDEX_INTERVAL_MS: "0",
 };
 

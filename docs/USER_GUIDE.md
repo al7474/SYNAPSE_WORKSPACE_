@@ -32,10 +32,19 @@ To skip the manual setup, choose **Create from Document** in a board. Paste text
 ### 6. Organizing Notes
 Boards group related notes. Drag note cards to arrange them within a board; the order is saved with the board and synchronized for its collaborators. New notes appear at the top. Reordering is available when the full board list is shown.
 
-### 7. The Magic of Intelligent Search
-This is the platform's star feature. Instead of searching for notes using exact words, you can press `Ctrl + K` (or `Cmd + K`) to open the command palette and type natural sentences, just like you would talk to a friend or an AI. 
+### 7. The Workspace Assistant
+The bar at the top of the workspace is an AI assistant that searches all of your projects (boards) and notes at once. Ask a question in your own words, such as *"What do I have related to Docker?"*, and press **Ask**. Instead of matching exact words, the assistant searches by the meaning of what you ask.
 
-> **Example:** If you have a note about Docker commands, and you type *"how to package my application using containers"* in the search bar, the app will understand the concept. It will show you that Docker note instantly, even if you never explicitly wrote the word "container" inside it. It searches by the **meaning behind your words**, not just exact text matches.
+> **Example:** If you have a note about Docker commands and you ask *"how do I package my application using containers?"*, the assistant will understand the concept and find that Docker note, even if you never wrote the word "container" inside it. It searches by the **meaning behind your words**, not just exact text matches.
+
+Each answer includes:
+* **Numbered citations:** select a citation or a note in the **Sources** list to open it, even if it belongs to a different project. Closing the note returns you to the conversation.
+* **Related projects:** cards for the projects that match your question, with their related notes and how many goals are completed. Select a card to open the project.
+* **Recommended project:** select **Open {project}** to jump to the project the assistant recommends.
+
+* **Follow-up questions:** ask things like *"Which of those are still pending?"*; the assistant remembers the last few questions of the conversation. Select **New conversation** to start over, or **Back to board** to return to your current project.
+* **Read-only:** the assistant only reads your workspace; it never creates, edits, or deletes notes.
+* **When the AI is busy:** if the AI models are temporarily unavailable, the assistant still lists the related notes and projects it found so you can open them yourself. If semantic search is unavailable too, it shows projects that match by name.
 
 ### 8. Developer-Focused Sharing (Async Collaboration)
 Need to share a complex configuration file, a deployment guide, or study notes with your team? Synapse allows you to collaborate without the bloat. 

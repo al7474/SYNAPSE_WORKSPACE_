@@ -1,16 +1,16 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BoardActionDialogs } from "@/components/workspace/board-action-dialogs";
 import { DeleteDemoWorkspaceDialog } from "@/components/workspace/delete-demo-workspace-dialog";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
 import { useBoards } from "@/hooks/use-boards";
 import { useNotes } from "@/hooks/use-notes";
-import { useSearchSummary } from "@/hooks/use-search-summary";
+import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import type { useAuthSession } from "@/hooks/use-auth-session";
 import type { useToasts } from "@/hooks/use-toasts";
 import type { NoteImportSource } from "@/lib/notes-api";
-import type { Board, SessionMode } from "@/types/workspace";
+import type { Board, Note, SessionMode } from "@/types/workspace";
 
 type WorkspaceEntryProps = {
   auth: ReturnType<typeof useAuthSession> & {
@@ -34,6 +34,8 @@ export default function WorkspaceEntry({
   const [isDemoDeleteDialogOpen, setIsDemoDeleteDialogOpen] = useState(false);
   const [demoDeleteError, setDemoDeleteError] = useState("");
   const [accessBoardId, setAccessBoardId] = useState<string | null>(null);
+  const [pendingSearchNote, setPendingSearchNote] = useState<Pick<Note, "id" | "boardId"> | null>(null);
+  const [isAgentPanelOpen, setIsAgentPanelOpen] = useState(false);
   const isDeletingDemoWorkspaceRef = useRef(false);
   const canManageSharing = auth.sessionMode !== "user" || auth.emailVerified;
 
@@ -53,11 +55,26 @@ export default function WorkspaceEntry({
     pushToast,
   });
 
-  const searchSummary = useSearchSummary({
-    activeBoardId: boards.activeBoardId,
+  const agent = useWorkspaceAgent({
     activeShareToken: boards.activeShareToken,
-    query: notes.searchText,
+    onStatusChange,
   });
+
+  // Opens a note picked from workspace search once its project's notes have loaded.
+  useEffect(() => {
+    if (!pendingSearchNote || notes.isLoading || notes.loadedBoardId !== pendingSearchNote.boardId) {
+      return;
+    }
+
+    if (notes.notes.some((note) => note.id === pendingSearchNote.id)) {
+      notes.setSelectedId(pendingSearchNote.id);
+      setIsNoteEditorOpen(true);
+    } else {
+      pushToast("info", "This note is no longer available");
+    }
+
+    setPendingSearchNote(null);
+  }, [notes.isLoading, notes.loadedBoardId, notes.notes, notes.setSelectedId, pendingSearchNote, pushToast]);
 
   const handleLogout = () => {
     setIsSidebarOpen(false);
@@ -65,6 +82,8 @@ export default function WorkspaceEntry({
     setAccessBoardId(null);
     boards.resetBoards();
     notes.resetNotes();
+    agent.resetConversation();
+    setIsAgentPanelOpen(false);
     void auth.clearSession();
   };
 
@@ -103,6 +122,8 @@ export default function WorkspaceEntry({
       setAccessBoardId(null);
       boards.resetBoards();
       notes.resetNotes();
+      agent.resetConversation();
+      setIsAgentPanelOpen(false);
       setIsDemoDeleteDialogOpen(false);
       onStatusChange("Demo workspace deleted");
       pushToast("success", "Demo workspace deleted");
@@ -120,12 +141,53 @@ export default function WorkspaceEntry({
   const handleSelectBoard = (board: Board) => {
     setIsNoteEditorOpen(false);
     setAccessBoardId(null);
+    setPendingSearchNote(null);
+    setIsAgentPanelOpen(false);
     boards.selectBoard(board);
+  };
+
+  const handleOpenSearchProject = (board: Board) => {
+    const knownBoard = boards.boards.find((candidate) => candidate.id === board.id) ?? board;
+    handleSelectBoard(knownBoard);
+    setIsSidebarOpen(false);
+  };
+
+  const handleAskAgent = () => {
+    setIsNoteEditorOpen(false);
+    setAccessBoardId(null);
+    setIsAgentPanelOpen(true);
+    void agent.ask();
+  };
+
+  const handleResetConversation = () => {
+    agent.resetConversation();
+    setIsAgentPanelOpen(false);
+  };
+
+  const handleOpenSearchNote = (note: Note) => {
+    setAccessBoardId(null);
+
+    if (note.boardId === boards.activeBoardId && notes.loadedBoardId === note.boardId) {
+      handleSelectNote(note.id);
+      return;
+    }
+
+    const board = boards.boards.find((candidate) => candidate.id === note.boardId);
+
+    if (!board) {
+      pushToast("error", "This project is no longer available");
+      return;
+    }
+
+    setIsNoteEditorOpen(false);
+    boards.selectBoard(board);
+    setPendingSearchNote({ id: note.id, boardId: note.boardId });
   };
 
   const handleShowBoardAccess = (board: Board) => {
     setIsNoteEditorOpen(false);
     setAccessBoardId(board.id);
+    setIsAgentPanelOpen(false);
     boards.selectBoard(board);
     setIsSidebarOpen(false);
   };
@@ -185,10 +247,11 @@ export default function WorkspaceEntry({
         onToggleSidebar: () => setIsSidebarOpen((isOpen) => !isOpen),
         onLogout: handleLogout,
       }}
-      searchSummary={{
-        state: searchSummary.state,
-        canRequest: notes.searchText.trim().length >= 3 && (notes.semanticResults?.length ?? 0) > 0,
-        onRequest: () => void searchSummary.requestSummary(),
+      askBar={{
+        question: agent.question,
+        isAsking: agent.isAsking,
+        onQuestionChange: agent.setQuestion,
+        onAsk: handleAskAgent,
       }}
       sidebar={{
         boards: boards.boards,
@@ -202,7 +265,7 @@ export default function WorkspaceEntry({
         deletingBoardId: boards.deletingBoardId,
         isDeletingDemoWorkspace,
         onClose: () => setIsSidebarOpen(false),
-        onResetSearch: () => notes.setSearchText(""),
+        onResetSearch: () => setIsAgentPanelOpen(false),
         onSelectBoard: handleSelectBoard,
         onDeleteBoard: boards.requestDeleteBoard,
         onShareBoard: boards.handleShareBoard,
@@ -216,7 +279,6 @@ export default function WorkspaceEntry({
         onDeleteDemoWorkspace: handleOpenDeleteDemoWorkspace,
       }}
       content={{
-        searchText: notes.searchText,
         activeBoard: boards.activeBoard,
         currentUserEmail: auth.currentUserEmail,
         showBoardAccess: accessBoardId === boards.activeBoardId,
@@ -239,9 +301,19 @@ export default function WorkspaceEntry({
         saveState: notes.saveState,
         hasSaveConflict: notes.saveConflict !== null,
         titleFocusNoteId: notes.titleFocusNoteId,
-        isSearchActive: notes.searchText.trim().length > 0,
+        agentPanel: isAgentPanelOpen
+          ? {
+              turns: agent.turns,
+              isAsking: agent.isAsking,
+              boards: boards.boards,
+              onRetry: (turnId) => void agent.retryTurn(turnId),
+              onResetConversation: handleResetConversation,
+              onClose: () => setIsAgentPanelOpen(false),
+              onOpenNote: handleOpenSearchNote,
+              onOpenProject: handleOpenSearchProject,
+            }
+          : null,
         isDeleting: notes.isDeleting,
-        onSearchTextChange: notes.setSearchText,
         onRefreshBoards: boards.loadBoards,
         onCloseBoardAccess: () => setAccessBoardId(null),
         onUpdateCollaboratorPermission: boards.handleUpdateCollaboratorPermission,

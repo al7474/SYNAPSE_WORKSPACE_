@@ -12,7 +12,6 @@ import {
 } from "@/lib/notes-api";
 import { useNoteAutosave } from "@/hooks/use-note-autosave";
 import { useNoteDraftState, useNoteDraftSync } from "@/hooks/use-note-draft";
-import { useNoteSearch } from "@/hooks/use-note-search";
 import { useNoteSubscriptions } from "@/hooks/use-note-subscriptions";
 import type { Note, NoteReorder, NotesFilter, ToastKind } from "@/types/workspace";
 
@@ -54,11 +53,7 @@ export function useNotes({
   const [isImporting, setIsImporting] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const search = useNoteSearch({
-    activeBoardId,
-    activeShareToken,
-    onStatusChange,
-  });
+  const [loadedBoardId, setLoadedBoardId] = useState<string | null>(null);
 
   const selectedNote = useMemo(
     () => notes.find((note) => note.id === selectedId) || null,
@@ -77,11 +72,6 @@ export function useNotes({
     return notes;
   }, [notes, notesFilter]);
 
-  const visibleNotes = useMemo(
-    () => search.semanticResults || filteredNotes,
-    [filteredNotes, search.semanticResults]
-  );
-
   const loadNotes = useCallback(async () => {
     if (!sessionId || !activeBoardId) {
       return;
@@ -97,7 +87,7 @@ export function useNotes({
       });
 
       setNotes(boardNotes);
-      search.clearSemanticResults();
+      setLoadedBoardId(activeBoardId);
       setSelectedId((previousSelectedId) => previousSelectedId || boardNotes[0]?.id || "");
       onStatusChange("Workspace synced");
     } catch (error) {
@@ -105,7 +95,7 @@ export function useNotes({
     } finally {
       setIsLoading(false);
     }
-  }, [activeBoardId, activeShareToken, onStatusChange, search.clearSemanticResults, sessionId]);
+  }, [activeBoardId, activeShareToken, onStatusChange, sessionId]);
 
   const handleReorderNote = useCallback(
     async ({ noteId, targetNoteId, position }: NoteReorder) => {
@@ -190,12 +180,11 @@ export function useNotes({
   const handleRealtimeNoteDeleted = useCallback(
     (deletedNoteId: string) => {
       setNotes((previousNotes) => previousNotes.filter((note) => note.id !== deletedNoteId));
-      search.removeSemanticResult(deletedNoteId);
       setSelectedId((previousSelectedId) =>
         previousSelectedId === deletedNoteId ? "" : previousSelectedId
       );
     },
-    [search.removeSemanticResult]
+    []
   );
 
   const handleRealtimeError = useCallback(() => {
@@ -355,7 +344,6 @@ export function useNotes({
 
       const nextNotes = notes.filter((note) => note.id !== selectedId);
       setNotes(nextNotes);
-      search.clearSemanticResults();
 
       if (nextNotes.length > 0) {
         setSelectedId(nextNotes[0].id);
@@ -381,41 +369,32 @@ export function useNotes({
     notes,
     onStatusChange,
     pushToast,
-    search.clearSemanticResults,
     selectedId,
     sessionId,
   ]);
 
   const resetNotes = useCallback(() => {
     setNotes([]);
+    setLoadedBoardId(null);
     setSelectedId("");
     resetDraft();
-    search.clearSemanticResults();
     setShowDeleteConfirm(false);
-  }, [resetDraft, search.clearSemanticResults]);
+  }, [resetDraft]);
 
   return {
     notes,
-    visibleNotes,
+    loadedBoardId,
+    visibleNotes: filteredNotes,
     selectedId,
     selectedNote,
     draftTitle,
     draftContent,
-    searchText: search.searchText,
-    minSimilarity: search.minSimilarity,
     notesFilter,
-    semanticResults: search.semanticResults,
-    isManualSearching: search.isManualSearching,
     isDeleting,
     isLoading,
     isCreating,
     isReordering,
-    canReorderNotes:
-      canEditBoard &&
-      !isReordering &&
-      notesFilter === "all" &&
-      search.semanticResults === null &&
-      search.searchText.trim().length === 0,
+    canReorderNotes: canEditBoard && !isReordering && notesFilter === "all",
     saveState: autosave.saveState,
     saveConflict: autosave.conflict,
     titleFocusNoteId,
@@ -424,12 +403,9 @@ export function useNotes({
     setSelectedId,
     setDraftTitle,
     setDraftContent,
-    setSearchText: search.setSearchText,
-    setMinSimilarity: search.setMinSimilarity,
     setNotesFilter,
     setShowDeleteConfirm,
     loadNotes,
-    runSemanticSearch: search.runSemanticSearch,
     handleCreateNote,
     handleImportNote,
     isImporting,

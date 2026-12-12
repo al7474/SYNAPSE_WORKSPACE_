@@ -4,7 +4,12 @@ import type { OwnerMetadata } from "../modules/auth/auth.types.js";
 import type { NotesService } from "../modules/notes/notes.service.js";
 import type { BoardPermission, DeletedNoteEvent, Note } from "../modules/notes/notes.types.js";
 import { NoteImportInputError } from "../modules/note-import/note-import.errors.js";
-import type { NoteSearchSummaryService } from "../modules/notes/note-search-summary.service.js";
+import {
+  normalizeAgentHistory,
+  normalizeAgentQuestion,
+  type WorkspaceAgentService,
+} from "../modules/notes/workspace-agent.service.js";
+import type { WorkspaceSearchService } from "../modules/notes/workspace-search.service.js";
 import {
   parseNoteImportSource,
   type NoteImportService,
@@ -17,7 +22,6 @@ import type {
   SubscriptionTicketService,
 } from "../modules/subscriptions/subscription-ticket.service.js";
 import {
-  assertSearchQuery,
   NoteConflictError,
   NoteInputError,
   NoteRateLimitError,
@@ -51,7 +55,8 @@ async function withNoteErrors<T>(operation: () => Promise<T>): Promise<T> {
 interface GraphQLContext {
   notesService: NotesService;
   noteImportService: NoteImportService;
-  noteSearchSummaryService: NoteSearchSummaryService;
+  workspaceAgentService: WorkspaceAgentService;
+  workspaceSearchService: WorkspaceSearchService;
   sessionId: string | null;
   userEmail: string | null;
   emailVerified: boolean;
@@ -240,12 +245,37 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
         accessSharedBoard(token: String!): SharedBoardAccess!
         listNotes(boardId: ID!, shareToken: String): [Note!]!
         semanticSearch(boardId: ID!, shareToken: String, query: String!, limit: Int, minSimilarity: Float): [Note!]!
-        searchSummary(boardId: ID!, shareToken: String, query: String!, limit: Int): SearchSummary!
+        askWorkspaceAgent(question: String!, history: [AgentMessageInput!], shareToken: String): WorkspaceAgentAnswer!
       }
 
-      type SearchSummary {
-        summary: String
-        sourceNotes: [Note!]!
+      enum AgentMessageRole {
+        user
+        assistant
+      }
+
+      input AgentMessageInput {
+        role: AgentMessageRole!
+        content: String!
+      }
+
+      type ProjectSearchResult {
+        board: Board!
+        score: Float!
+        nameMatched: Boolean!
+        relatedNoteCount: Int!
+        relatedNoteTitles: [String!]!
+        goalCount: Int!
+        completedGoalCount: Int!
+      }
+
+      type WorkspaceAgentAnswer {
+        answer: String
+        searchQueries: [String!]!
+        sources: [Note!]!
+        citedSourceNumbers: [Int!]!
+        projects: [ProjectSearchResult!]!
+        recommendedProject: Board
+        semanticSearchAvailable: Boolean!
       }
 
       type Mutation {
@@ -319,19 +349,19 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
             })
           );
         },
-        searchSummary: async (_parent, args, ctx) => {
+        askWorkspaceAgent: async (_parent, args, ctx) => {
           const sessionId = requireSessionId(ctx);
           return withNoteErrors(async () => {
-            assertSearchQuery(args.query);
-            await ctx.notesService.assertOperationAllowed("searchSummary", sessionId);
-            return ctx.noteSearchSummaryService.summarize({
+            const question = normalizeAgentQuestion(args.question);
+            const history = normalizeAgentHistory(args.history ?? []);
+            await ctx.notesService.assertOperationAllowed("workspaceAgent", sessionId);
+            return ctx.workspaceAgentService.ask({
               ownerId: sessionId,
               userEmail: verifiedUserEmail(ctx),
               ownerMetadata: ctx.ownerMetadata,
-              boardId: args.boardId,
               shareToken: args.shareToken ?? undefined,
-              query: args.query,
-              limit: args.limit ?? undefined,
+              question,
+              history,
             });
           });
         },
