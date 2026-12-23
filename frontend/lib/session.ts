@@ -28,6 +28,7 @@ type AccountSessionResponse = {
 
 type RegisterResponse = {
   message: string;
+  emailSent?: boolean;
 };
 
 type VerifyEmailResponse = {
@@ -175,7 +176,7 @@ export async function registerAccount(
   name: string,
   email: string,
   password: string
-): Promise<{ message: string }> {
+): Promise<{ message: string; emailSent?: boolean }> {
   const response = await fetchWithCsrf(getAuthEndpoint("/auth/register"), {
     method: "POST",
     credentials: "include",
@@ -187,7 +188,7 @@ export async function registerAccount(
   });
   const payload = await parseResponse<RegisterResponse>(response, "Unable to create account");
 
-  return { message: payload.message };
+  return { message: payload.message, emailSent: payload.emailSent };
 }
 
 export async function loginAccount(email: string, password: string): Promise<SessionState> {

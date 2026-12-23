@@ -374,7 +374,7 @@ export async function handleAuthRequest(
         return;
       }
 
-      void deliverEmail(
+      const emailSent = await deliverEmail(
         "Verification",
         () => dependencies.emailService.sendVerificationEmail(result.verification.user, result.verification.token)
       );
@@ -384,7 +384,7 @@ export async function handleAuthRequest(
         result.session.context.expiresAt,
         dependencies.isProduction
       );
-      sendJson(response, 202, { message: GENERIC_REGISTRATION_MESSAGE });
+      sendJson(response, 202, { message: GENERIC_REGISTRATION_MESSAGE, emailSent });
       return;
     }
 

@@ -76,3 +76,51 @@ test("rejects duplicate registration with a conflict response", async () => {
   });
   assert.equal(response.headers.has("Set-Cookie"), false);
 });
+
+test("reports when registration email delivery fails", async () => {
+  const response = new MockServerResponse();
+  const dependencies = {
+    authService: {
+      register: async () => ({
+        verification: {
+          user: {
+            id: "1",
+            email: "new@example.com",
+            name: "New User",
+            emailVerifiedAt: null,
+          },
+          token: "verification-token",
+        },
+        session: {
+          token: "session-token",
+          context: { expiresAt: new Date(Date.now() + 60_000) },
+        },
+      }),
+    },
+    emailService: { sendVerificationEmail: async () => { throw new Error("Provider unavailable"); } },
+    isProduction: false,
+    rateLimiter: {},
+    rateLimitEnabled: false,
+    clientIp: "127.0.0.1",
+    maxBodyBytes: 16_384,
+    csrfEnabled: false,
+  } as unknown as AuthHttpDependencies;
+
+  await handleAuthRequest(
+    new Request("http://localhost:4000/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "New User",
+        email: "new@example.com",
+        password: "correct-horse-123",
+      }),
+    }),
+    response as unknown as ServerResponse,
+    dependencies
+  );
+
+  assert.equal(response.statusCode, 202);
+  assert.equal(JSON.parse(response.body).emailSent, false);
+  assert.equal(response.headers.has("Set-Cookie"), true);
+});

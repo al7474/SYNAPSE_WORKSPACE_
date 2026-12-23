@@ -357,11 +357,19 @@ export function useAuthSession({ onStatusChange, pushToast }: UseAuthSessionOpti
           setAuthEmail("");
           setAuthPassword("");
           setAuthConfirmPassword("");
-          onStatusChange("Account created");
-          pushToast(
-            "success",
-            "Verification email sent. You can continue to your workspace without verifying it now."
-          );
+          if (result.emailSent) {
+            onStatusChange("Account created");
+            pushToast(
+              "success",
+              "Verification email sent. You can continue to your workspace without verifying it now."
+            );
+          } else {
+            const message =
+              "Your account was created, but the verification email could not be sent. Use Resend email to try again later.";
+            setAuthError(message);
+            onStatusChange("Verification email delivery failed");
+            pushToast("error", message);
+          }
           return;
         }
 
