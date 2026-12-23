@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   accessSharedBoard,
   createBoard as createBoardRequest,
@@ -47,6 +47,7 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
   const [isBoardsLoading, setIsBoardsLoading] = useState(false);
   const [isCreatingBoard, setIsCreatingBoard] = useState(false);
   const [deletingBoardId, setDeletingBoardId] = useState<string | null>(null);
+  const initialBoardsSessionRef = useRef<string | null>(null);
   const boardActionDialog = useBoardActionDialog({ onStatusChange, pushToast });
   const {
     boardAction,
@@ -91,22 +92,28 @@ export function useBoards({ sessionId, canManageSharing, onStatusChange, pushToa
       const loadedBoards = await listBoards();
 
       setBoards(loadedBoards);
+      setActiveBoardId((currentBoardId) => {
+        if (currentBoardId || loadedBoards.length === 0) {
+          return currentBoardId;
+        }
 
-      if (!activeBoardId && loadedBoards.length > 0) {
-        setActiveBoardId(loadedBoards[0].id);
-        setActiveShareToken(null);
-        setActivePermission("edit");
-      }
+        return loadedBoards[0].id;
+      });
     } catch (error) {
       onStatusChange(error instanceof Error ? error.message : "Failed to load boards");
     } finally {
       setIsBoardsLoading(false);
     }
-  }, [activeBoardId, onStatusChange, sessionId]);
+  }, [onStatusChange, sessionId]);
 
   useEffect(() => {
+    if (!sessionId || initialBoardsSessionRef.current === sessionId) {
+      return;
+    }
+
+    initialBoardsSessionRef.current = sessionId;
     void loadBoards();
-  }, [loadBoards]);
+  }, [loadBoards, sessionId]);
 
   const {
     collaborators,
