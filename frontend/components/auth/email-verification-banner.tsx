@@ -33,8 +33,8 @@ export function EmailVerificationBanner({
             </p>
             <p className="mt-1 text-label leading-5 text-muted-foreground">
               {email
-                ? `We sent a verification email to ${email}. Verify it to unlock sharing and collaborator access, or continue using private boards and notes without verifying.`
-                : "We sent a verification email. Verify it to unlock sharing and collaborator access, or continue using private boards and notes without verifying."}
+                ? `The email address ${email} is not verified. Verify it to unlock sharing and collaborator access, or continue using private boards and notes without verifying.`
+                : "Your email address is not verified. Verify it to unlock sharing and collaborator access, or continue using private boards and notes without verifying."}
             </p>
             {error && <p className="mt-1 break-words text-label text-danger-foreground">{error}</p>}
           </div>
