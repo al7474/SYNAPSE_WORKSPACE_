@@ -88,13 +88,13 @@ Keep the process entry point focused on composition rather than implementing dom
 - Account passwords are stored with bcrypt; raw passwords and session tokens are never stored in PostgreSQL.
 - Account email verification and password recovery use expiring, single-use action tokens whose hashes are stored in PostgreSQL.
 - Verification and password-reset links carry their action token only in the URL fragment (`#token=...`), and the frontend removes it before submitting the token to the backend. Query-string tokens are not accepted.
-- Unverified account sessions can use private boards, notes, autosave, and search. GraphQL sharing and collaborator-management operations return `EMAIL_VERIFICATION_REQUIRED` until the email is verified. Guest sessions are unaffected by account verification.
+- Email verification is currently informational and does not restrict account features. Unverified account sessions can use private boards, notes, autosave, search, sharing, and collaborator management. Guest sessions are unaffected by account verification.
 - Backend resolvers use typed ownership (`owner_kind` plus `owner_user_id` or `owner_guest_session_id`) for account and guest authorization. The textual `owner_id` remains a compatibility field.
 
 ### Board sharing and authorization
 
 - Every board and note resolver requires a validated account or guest session and checks ownership, collaborator permission, or share-link permission in the backend.
-- Collaborator email authorization uses the authenticated account email resolved into the GraphQL context only when that email is verified; unverified accounts never match board invitations by email. Browser-provided identity headers are not trusted.
+- Temporarily, collaborator email authorization uses the authenticated account email for both verified and unverified accounts. Browser-provided identity headers are not trusted.
 - Share links use 32 cryptographically random bytes (256 bits), encoded as base64url. PostgreSQL stores only the SHA-256 token hash in `share_token_hash`.
 - The raw token is returned only by `createShareLink`. Generating a new link replaces the stored hash and invalidates the previous link. Owners can revoke a link, which clears the hash.
 - Share links support `view` and `edit`. Read operations accept either permission; note writes require `edit` and are checked again for every request.
@@ -112,6 +112,8 @@ Keep the process entry point focused on composition rather than implementing dom
 
 - `AUTH_EMAIL_PROVIDER=console` is the local-development default. It logs verification and password-reset links without contacting an external service.
 - Production should use `AUTH_EMAIL_PROVIDER=resend` with `RESEND_API_KEY` and a verified `AUTH_EMAIL_FROM` sender.
+- The next public email rollout will require Resend domain verification and unrestricted delivery. Test-mode Resend accounts may only deliver to the account owner's approved addresses and must not be considered production-ready.
+- Verification delivery is account-specific and has no recipient allowlist in the application. The registered user's address is resolved from the backend account record, while Resend controls remain in deployment configuration.
 - Resend or SMTP is only the delivery transport. Token generation, hashing, expiry, single-use consumption, password hashing, and session revocation remain backend responsibilities.
 
 ### HTTP authentication controls

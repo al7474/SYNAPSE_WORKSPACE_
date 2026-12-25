@@ -113,20 +113,12 @@ export function buildSchema(pubSub: NotePubSub, subscriptionTickets: Subscriptio
   }
 
   function requireVerifiedEmail(ctx: GraphQLContext): string {
-    const sessionId = requireSessionId(ctx);
-
-    if (ctx.ownerMetadata.ownerKind === "user" && !ctx.emailVerified) {
-      throw new GraphQLError("Email verification required.", {
-        extensions: { code: "EMAIL_VERIFICATION_REQUIRED" },
-      });
-    }
-
-    return sessionId;
+    return requireSessionId(ctx);
   }
 
-  /** Unverified accounts must not match board invitations by email. */
+  /** Email verification is temporarily informational; all account emails may match collaborators. */
   function verifiedUserEmail(ctx: GraphQLContext): string | undefined {
-    return ctx.emailVerified ? (ctx.userEmail ?? undefined) : undefined;
+    return ctx.userEmail ?? undefined;
   }
 
   function createSubscriptionAuthorizer(

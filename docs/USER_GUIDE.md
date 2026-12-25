@@ -13,10 +13,10 @@ Forget long registration forms or having to verify your email just to test the a
 ### 2. Account Access
 
 * **Registration and login:** Account passwords are validated and hashed by the backend. Registration creates an expiring `HttpOnly` session cookie and opens the workspace immediately; if the email is already registered, the form reports that account and asks you to sign in instead.
-* **Email verification:** After registration, Synapse sends a single-use verification link. The link is consumed with a protected `POST` request. You can keep creating and editing private boards and notes while verification is pending; sharing and collaborator access management unlock after verification. Local development can use the console email provider, which prints the link in the backend log.
+* **Email verification:** After registration, Synapse sends a single-use verification link. The link is consumed with a protected `POST` request. Email verification is currently informational: private and shared boards, notes, sharing, and collaborator access remain available while verification is pending. Local development can use the console email provider, which prints the link in the backend log.
 * **Password recovery:** The recovery form always returns the same response whether an email exists or not. A valid, single-use reset link replaces the password and signs out existing sessions.
 * **Session protection:** Mutating browser requests use a CSRF token and all account sessions are revoked immediately by logout, password reset, or an authenticated password change. The implementation uses opaque server-side sessions rather than JWTs.
-* **Production email:** A delivery provider such as Resend or SMTP is required to send real messages. It does not perform password hashing or token validation; those controls stay in the backend.
+* **Production email:** A delivery provider such as Resend or SMTP is required to send real messages. Email verification is intended for every registered address; the next production rollout will use a verified Resend sending domain so test-mode account-only recipient restrictions no longer apply. It does not perform password hashing or token validation; those controls stay in the backend.
 
 ### 3. A Super Smooth & Modern Editor
 You will write your notes in an editor heavily inspired by Notion. You can organize your content by blocks, create paragraphs, lists, headers, and—most importantly—**code blocks with syntax highlighting** so your programming notes and snippets are incredibly clean and easy to read.
@@ -30,7 +30,7 @@ Treat each note title as a project's goal or intended outcome. Use **Add Goal** 
 To skip the manual setup, choose **Create from Document** in a board. Paste text or upload a `.txt`, `.md`, `.pdf`, or `.docx` file (up to 5 MB). The AI creates a note whose title summarizes the document, with each goal as an H3 section and its subtasks as checklist items. You can edit the result like any other note. If the AI service is unavailable, the original text is saved as the note instead.
 
 ### 6. Organizing Notes
-Boards group related notes. Drag note cards to arrange them within a board; the order is saved with the board and synchronized for its collaborators. New notes appear at the top. Reordering is available when the full board list is shown.
+Boards group related notes. Drag note cards by their grip to arrange them within a board; the order is saved with the board and synchronized for its collaborators. To delete a note, open it and choose **Delete**, or drag its card to the delete area that appears while dragging. Both options ask for confirmation before permanently deleting the note. New notes appear at the top. Reordering is available when the full board list is shown.
 
 ### 7. The Workspace Assistant
 The bar at the top of the workspace is an AI assistant that searches all of your projects (boards) and notes at once. Ask a question in your own words, such as *"What do I have related to Docker?"*, and press **Ask**. Instead of matching exact words, the assistant searches by the meaning of what you ask.

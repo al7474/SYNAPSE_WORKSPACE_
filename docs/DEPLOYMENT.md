@@ -176,7 +176,7 @@ With the `/backend` prefix, the browser only talks to the frontend origin: `/bac
 4. Configure the frontend build with `NEXT_PUBLIC_GRAPHQL_ENDPOINT=https://api.example.com/graphql`.
 5. Configure `FRONTEND_ORIGIN` and `AUTH_FRONTEND_URL` to the exact frontend origin.
 6. Configure `AUTH_PUBLIC_URL` to the exact public backend origin.
-7. Verify the sender domain in Resend and set `AUTH_EMAIL_PROVIDER=resend`.
+7. Verify the sender domain in Resend and set `AUTH_EMAIL_PROVIDER=resend`. For the public-production release, do not use Resend test-mode delivery or an account-only recipient restriction.
 8. Configure Upstash and set `AUTH_RATE_LIMIT_STORE=upstash`.
 9. Set `AUTH_CSRF_ENABLED=true` and configure `TRUST_PROXY` according to the hosting proxy.
 10. Store all secrets in Vercel, Render, Neon, Upstash, Resend, or GitHub Environment secrets. Do not commit them.
@@ -184,6 +184,24 @@ With the `/backend` prefix, the browser only talks to the frontend origin: `/bac
 12. Do not run `db:migrate:dev`, `db:reset`, or `db:seed` as part of a production release.
 13. Run the post-deployment health and smoke checks before sharing the public URL.
 14. Configure the minimum operational alerts and backup/rotation procedures in [OPERATIONS.md](OPERATIONS.md).
+
+### Deferred public email verification rollout
+
+Email verification is already available to every registered account in the application code. The backend creates an account-specific, expiring, single-use verification token and sends the link to that account's registered address; it does not maintain a temporary recipient allowlist.
+
+Until Resend delivery is enabled, verification remains informational and is not a feature gate. Every registered account can share boards and manage collaborators regardless of `emailVerifiedAt`.
+
+The public rollout of real verification emails is deferred to the next production deployment. Before that release:
+
+1. Use the production Resend account and add a dedicated sending domain.
+2. Add and verify all required DNS records for that domain.
+3. Set `AUTH_EMAIL_PROVIDER=resend`, `AUTH_EMAIL_FROM` to an address on the verified domain, and `RESEND_API_KEY` to a production secret.
+4. Disable any Resend test-mode/sandbox recipient restriction. There must be no application-level recipient allowlist.
+5. Deploy the backend and frontend together.
+6. Register or invite two unrelated external test addresses and verify that both receive a distinct verification link.
+7. Complete both verification flows, confirm that sharing unlocks for each account, and verify that consumed/expired tokens remain unusable.
+
+Do not enable this rollout for the current deployment. Keep local delivery on `AUTH_EMAIL_PROVIDER=console`; production deployments remain blocked until Resend provides unrestricted delivery from a verified domain.
 
 ## GitHub and CI rules
 

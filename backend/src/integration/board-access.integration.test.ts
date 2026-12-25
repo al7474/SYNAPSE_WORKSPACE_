@@ -592,23 +592,26 @@ describe("NotesService board access control", () => {
   });
 });
 
-describe("GraphQL email verification for collaborator management", () => {
-  test("rejects unverified users with EMAIL_VERIFICATION_REQUIRED before changing collaborators", async () => {
+describe("Collaborator management without email verification restrictions", () => {
+  test("lets unverified owners list and change collaborators", async () => {
     const boardId = await createBoardOwnedBy(unverifiedOwner, "Unverified GraphQL board");
     const context = createGraphqlContext(unverifiedOwner, false);
 
-    const listed = await executeGraphql(context, listCollaboratorsQuery, { boardId });
     const changed = await executeGraphql(context, setCollaboratorMutation, {
       boardId,
       email: outsider.email,
       permission: "view",
     });
+    const listed = await executeGraphql(context, listCollaboratorsQuery, { boardId });
 
-    assert.equal(listed.data, null);
-    assert.equal(listed.errors?.[0]?.extensions?.code, "EMAIL_VERIFICATION_REQUIRED");
-    assert.equal(changed.data, null);
-    assert.equal(changed.errors?.[0]?.extensions?.code, "EMAIL_VERIFICATION_REQUIRED");
-    assert.equal(await db.boardCollaborator.count({ where: { boardId: BigInt(boardId) } }), 0);
+    assert.equal(changed.errors, undefined);
+    assert.deepEqual(structuredClone(changed.data), {
+      setBoardCollaborator: { email: outsider.email, permission: "view" },
+    });
+    assert.equal(listed.errors, undefined);
+    assert.deepEqual(structuredClone(listed.data), {
+      listBoardCollaborators: [{ email: outsider.email, permission: "view" }],
+    });
   });
 
   test("lets verified owners list and change collaborators", async () => {
@@ -632,11 +635,11 @@ describe("GraphQL email verification for collaborator management", () => {
     });
   });
 
-  test("unverified accounts whose email is invited cannot read board notes", async () => {
+  test("unverified accounts whose email is invited can read board notes", async () => {
     const invitee = await createUser("unverified-invitee", false);
     const boardId = await createBoardOwnedBy(owner, "Unverified invitee board");
     const ownerSession = sessionFor(owner);
-    await notes.createNote({
+    const note = await notes.createNote({
       ...ownerSession,
       boardId,
       title: "Private note",
@@ -652,8 +655,10 @@ describe("GraphQL email verification for collaborator management", () => {
 
     const result = await executeGraphql(createGraphqlContext(invitee, false), listNotesQuery, { boardId });
 
-    assert.equal(result.data, null);
-    assert.equal(result.errors?.[0]?.message, ACCESS_DENIED_MESSAGE);
+    assert.equal(result.errors, undefined);
+    assert.deepEqual(structuredClone(result.data), {
+      listNotes: [{ id: note.id, title: "Private note" }],
+    });
   });
 
   test("verified invitees can read board notes through GraphQL", async () => {
@@ -701,7 +706,7 @@ describe("GraphQL email verification for collaborator management", () => {
 });
 
 describe("MCP access token context", () => {
-  test("unverified invitees cannot read board notes through an MCP token", async () => {
+  test("unverified invitees can read board notes through an MCP token", async () => {
     const invitee = await createUser("mcp-unverified-invitee", false);
     const boardId = await createBoardOwnedBy(owner, "MCP invitee board");
     const ownerSession = sessionFor(owner);
@@ -722,16 +727,15 @@ describe("MCP access token context", () => {
     const oauth = new McpOAuthService(db, mcpOAuthOptions);
     const tokenContext = await oauth.verifyAccessToken(await createMcpAccessTokenFor(invitee.id));
 
-    assert.equal(tokenContext.userEmail, undefined);
-    await assert.rejects(
-      notes.listNotes({
-        ownerId: tokenContext.userId,
-        userEmail: tokenContext.userEmail,
-        ownerMetadata: { ownerKind: "user", ownerUserId: tokenContext.userId },
-        boardId,
-      }),
-      { message: ACCESS_DENIED_MESSAGE }
-    );
+    assert.equal(tokenContext.userEmail, invitee.email);
+    const accessibleNotes = await notes.listNotes({
+      ownerId: tokenContext.userId,
+      userEmail: tokenContext.userEmail,
+      ownerMetadata: { ownerKind: "user", ownerUserId: tokenContext.userId },
+      boardId,
+    });
+    assert.equal(accessibleNotes.length, 1);
+    assert.equal(accessibleNotes[0].title, "MCP note");
   });
 
   test("verified accounts keep their email in the MCP token context", async () => {
