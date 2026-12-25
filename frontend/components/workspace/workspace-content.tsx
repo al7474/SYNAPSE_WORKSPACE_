@@ -37,6 +37,7 @@ type WorkspaceContentProps = {
   hasSaveConflict: boolean;
   titleFocusNoteId: string | null;
   isDeleting: boolean;
+  onRequestDeleteNote: (noteId: string) => void;
   onRefreshBoards: () => void | Promise<void>;
   onCloseBoardAccess: () => void;
   onUpdateCollaboratorPermission: (email: string, permission: BoardPermission) => void | Promise<void>;
@@ -79,6 +80,7 @@ export function WorkspaceContent({
   hasSaveConflict,
   titleFocusNoteId,
   isDeleting,
+  onRequestDeleteNote,
   onRefreshBoards,
   onCloseBoardAccess,
   onUpdateCollaboratorPermission,
@@ -170,6 +172,7 @@ export function WorkspaceContent({
               onCreateNote={onCreateNote}
               onImportNote={onImportNote}
               onReorderNote={onReorderNote}
+              onRequestDeleteNote={onRequestDeleteNote}
             />
           )
         )}

@@ -5,6 +5,8 @@ import {
   closestCenter,
   DndContext,
   DragOverlay,
+  useDroppable,
+  type DragEndEvent,
 } from "@dnd-kit/core";
 import {
   rectSortingStrategy,
@@ -18,7 +20,7 @@ import { NoteImportDialog } from "@/components/workspace/note-import-dialog";
 import { useNoteReordering } from "@/hooks/use-note-reordering";
 import type { NoteImportSource } from "@/lib/notes-api";
 import type { Note, NoteReorder } from "@/types/workspace";
-import { FileUp, GripVertical, Plus } from "lucide-react";
+import { FileUp, GripVertical, Plus, Trash2 } from "lucide-react";
 
 type NotesGridProps = {
   notes: Note[];
@@ -31,6 +33,7 @@ type NotesGridProps = {
   onCreateNote: () => void | Promise<void>;
   onImportNote: (source: NoteImportSource) => Promise<boolean>;
   onReorderNote: (reorder: NoteReorder) => void;
+  onRequestDeleteNote: (noteId: string) => void;
 };
 
 type SortableNoteCardProps = {
@@ -86,6 +89,29 @@ function SortableNoteCard({
   );
 }
 
+const DELETE_NOTE_DROPZONE_ID = "delete-note-dropzone";
+
+function DeleteNoteDropZone() {
+  const { isOver, setNodeRef } = useDroppable({ id: DELETE_NOTE_DROPZONE_ID });
+
+  return (
+    <div
+      ref={setNodeRef}
+      data-testid="note-delete-dropzone"
+      role="status"
+      className={[
+        "mb-4 flex min-h-16 items-center justify-center gap-2 border border-dashed px-4 py-3 text-label uppercase tracking-label-lg transition-colors",
+        isOver
+          ? "border-danger bg-danger/10 text-danger-foreground"
+          : "border-danger/40 text-muted-foreground",
+      ].join(" ")}
+    >
+      <Trash2 size={16} aria-hidden="true" />
+      <span>Drop here to delete — you will confirm first</span>
+    </div>
+  );
+}
+
 export function NotesGrid({
   notes,
   isLoading,
@@ -97,6 +123,7 @@ export function NotesGrid({
   onCreateNote,
   onImportNote,
   onReorderNote,
+  onRequestDeleteNote,
 }: NotesGridProps) {
   const reordering = useNoteReordering({ notes, onReorderNote });
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -105,6 +132,15 @@ export function NotesGrid({
   const dropTargetPosition = reordering.overNoteId
     ? reordering.getDropPosition(reordering.overNoteId)
     : "before";
+  const handleDragEnd = (event: DragEndEvent) => {
+    if (event.over?.id === DELETE_NOTE_DROPZONE_ID) {
+      reordering.handleDragCancel();
+      onRequestDeleteNote(String(event.active.id));
+      return;
+    }
+
+    reordering.handleDragEnd(event);
+  };
 
   return (
     <DndContext
@@ -112,10 +148,11 @@ export function NotesGrid({
       collisionDetection={closestCenter}
       onDragStart={reordering.handleDragStart}
       onDragOver={reordering.handleDragOver}
-      onDragEnd={reordering.handleDragEnd}
+      onDragEnd={handleDragEnd}
       onDragCancel={reordering.handleDragCancel}
     >
       <div className="min-w-0 workspace-surface-enter">
+        {reordering.activeNote && <DeleteNoteDropZone />}
         <div
           data-testid="note-drag-status"
           role="status"
@@ -136,7 +173,9 @@ export function NotesGrid({
                 </span>
               </span>
               <span className="shrink-0">
-                {reordering.overNoteId
+                {reordering.overNoteId === DELETE_NOTE_DROPZONE_ID
+                  ? "Release to request deletion"
+                  : reordering.overNoteId
                   ? `Drop at position ${overIndex + 1} of ${notes.length}`
                   : "Move over the board to choose a position"}
               </span>

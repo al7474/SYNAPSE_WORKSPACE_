@@ -53,7 +53,12 @@ export function useNotes({
   const [isImporting, setIsImporting] = useState(false);
   const [isReordering, setIsReordering] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [pendingDeleteNoteId, setPendingDeleteNoteId] = useState<string | null>(null);
   const [loadedBoardId, setLoadedBoardId] = useState<string | null>(null);
+  const pendingDeleteNote = useMemo(
+    () => notes.find((note) => note.id === pendingDeleteNoteId) ?? null,
+    [notes, pendingDeleteNoteId]
+  );
 
   const selectedNote = useMemo(
     () => notes.find((note) => note.id === selectedId) || null,
@@ -322,44 +327,70 @@ export function useNotes({
     ]
   );
 
-  const handleDeleteSelected = useCallback(async () => {
-    if (!selectedId || !activeBoardId || !canEditBoard) {
+  const requestDeleteNote = useCallback(
+    (noteId: string) => {
+      if (!canEditBoard || !notes.some((note) => note.id === noteId)) {
+        return;
+      }
+
+      setPendingDeleteNoteId(noteId);
+      setShowDeleteConfirm(true);
+    },
+    [canEditBoard, notes]
+  );
+
+  const cancelDeleteNote = useCallback(() => {
+    if (isDeleting) {
+      return;
+    }
+
+    setShowDeleteConfirm(false);
+    setPendingDeleteNoteId(null);
+  }, [isDeleting]);
+
+  const handleConfirmDeleteNote = useCallback(async () => {
+    const noteId = pendingDeleteNoteId;
+
+    if (!noteId || !activeBoardId || !canEditBoard) {
       return;
     }
 
     setIsDeleting(true);
-    autosave.discardPendingSave(selectedId);
+    autosave.discardPendingSave(noteId);
     onStatusChange("Deleting note...");
 
     try {
       const deleted = await deleteBoardNote({
         boardId: activeBoardId,
         shareToken: activeShareToken,
-        noteId: selectedId,
+        noteId,
       });
 
       if (!deleted) {
         throw new Error("Unable to delete note");
       }
 
-      const nextNotes = notes.filter((note) => note.id !== selectedId);
+      const nextNotes = notes.filter((note) => note.id !== noteId);
       setNotes(nextNotes);
 
-      if (nextNotes.length > 0) {
-        setSelectedId(nextNotes[0].id);
-      } else {
-        setSelectedId("");
-        setDraft({ noteId: "", title: "", content: "" });
+      if (selectedId === noteId) {
+        if (nextNotes.length > 0) {
+          setSelectedId(nextNotes[0].id);
+        } else {
+          setSelectedId("");
+          setDraft({ noteId: "", title: "", content: "" });
+        }
       }
 
       onStatusChange("Note deleted");
       pushToast("success", "Note deleted");
+      setShowDeleteConfirm(false);
+      setPendingDeleteNoteId(null);
     } catch (error) {
       onStatusChange(error instanceof Error ? error.message : "Delete failed");
       pushToast("error", "Delete failed");
     } finally {
       setIsDeleting(false);
-      setShowDeleteConfirm(false);
     }
   }, [
     activeBoardId,
@@ -368,9 +399,9 @@ export function useNotes({
     canEditBoard,
     notes,
     onStatusChange,
+    pendingDeleteNoteId,
     pushToast,
     selectedId,
-    sessionId,
   ]);
 
   const resetNotes = useCallback(() => {
@@ -379,6 +410,7 @@ export function useNotes({
     setSelectedId("");
     resetDraft();
     setShowDeleteConfirm(false);
+    setPendingDeleteNoteId(null);
   }, [resetDraft]);
 
   return {
@@ -399,17 +431,19 @@ export function useNotes({
     saveConflict: autosave.conflict,
     titleFocusNoteId,
     showDeleteConfirm,
+    pendingDeleteNote,
     lastSavedAt: autosave.lastSavedAt,
     setSelectedId,
     setDraftTitle,
     setDraftContent,
     setNotesFilter,
-    setShowDeleteConfirm,
+    requestDeleteNote,
+    cancelDeleteNote,
     loadNotes,
     handleCreateNote,
     handleImportNote,
     isImporting,
-    handleDeleteSelected,
+    handleConfirmDeleteNote,
     handleReorderNote,
     resetNotes,
     retrySave: autosave.retrySave,
