@@ -124,3 +124,41 @@ test("reports when registration email delivery fails", async () => {
   assert.equal(JSON.parse(response.body).emailSent, false);
   assert.equal(response.headers.has("Set-Cookie"), true);
 });
+
+test("deletes an authenticated account after reauthentication and clears its cookie", async () => {
+  const response = new MockServerResponse();
+  let deletedWithPassword = "";
+  const dependencies = {
+    authService: {
+      resolveSession: async () => ({ user: { id: "17" } }),
+      deleteAccount: async (_token: string, password: string) => {
+        deletedWithPassword = password;
+      },
+    },
+    emailService: {},
+    isProduction: false,
+    rateLimiter: {},
+    rateLimitEnabled: false,
+    clientIp: "127.0.0.1",
+    maxBodyBytes: 16_384,
+    csrfEnabled: false,
+  } as unknown as AuthHttpDependencies;
+
+  await handleAuthRequest(
+    new Request("http://localhost:4000/auth/account/delete", {
+      method: "POST",
+      headers: {
+        cookie: "synapse_auth_session=account-token",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ password: "correct-horse-123" }),
+    }),
+    response as unknown as ServerResponse,
+    dependencies
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), { accountDeleted: true });
+  assert.equal(deletedWithPassword, "correct-horse-123");
+  assert.match(response.headers.get("Set-Cookie") ?? "", /Max-Age=0/);
+});

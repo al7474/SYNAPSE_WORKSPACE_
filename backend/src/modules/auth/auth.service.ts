@@ -427,6 +427,37 @@ export class AuthService {
     });
   }
 
+  async deleteAccount(sessionToken: string, password: string): Promise<void> {
+    if (!password) {
+      throw new AuthError("INVALID_CREDENTIALS", "Invalid current password", 401);
+    }
+
+    await this.db.$transaction(async (transaction) => {
+      const session = await transaction.authSession.findFirst({
+        where: {
+          tokenHash: hashToken(sessionToken),
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        include: { user: true },
+      });
+
+      if (!session || !(await bcrypt.compare(password, session.user.passwordHash))) {
+        throw new AuthError("INVALID_CREDENTIALS", "Invalid current password", 401);
+      }
+
+      await transaction.boardCollaborator.deleteMany({
+        where: {
+          OR: [
+            { userId: session.userId },
+            { invitedEmail: { equals: session.user.email, mode: "insensitive" } },
+          ],
+        },
+      });
+      await transaction.user.delete({ where: { id: session.userId } });
+    });
+  }
+
   private async createSession(
     user: AuthUser,
     executor: DbClient = this.db

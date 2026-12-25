@@ -285,6 +285,21 @@ export async function changePassword(currentPassword: string, newPassword: strin
   await parseResponse<{ passwordChanged: boolean }>(response, "Unable to change password");
 }
 
+export async function deleteAccount(password: string): Promise<void> {
+  const response = await fetchWithCsrf(getAuthEndpoint("/auth/account/delete"), {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ password }),
+  });
+
+  await parseResponse<{ accountDeleted: boolean }>(response, "Unable to delete account");
+  clearLegacySessionStorage();
+}
+
 export async function deleteGuestSession(): Promise<void> {
   const response = await fetchWithCsrf(getGuestSessionEndpoint(), {
     method: "DELETE",

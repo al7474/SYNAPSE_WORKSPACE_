@@ -34,6 +34,7 @@ export const AUTH_PATHS = {
   requestPasswordReset: "/auth/password-reset/request",
   confirmPasswordReset: "/auth/password-reset/confirm",
   changePassword: "/auth/password/change",
+  deleteAccount: "/auth/account/delete",
   csrf: "/auth/csrf",
 } as const;
 
@@ -448,6 +449,32 @@ export async function handleAuthRequest(
       );
       response.setHeader("Set-Cookie", clearAuthSessionCookie(dependencies.isProduction));
       sendJson(response, 200, { passwordChanged: true });
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname === AUTH_PATHS.deleteAccount) {
+      if (!token) {
+        throw new AuthError("INVALID_CREDENTIALS", "Authentication required", 401);
+      }
+
+      if (!(await allowRateLimitedRequest(response, dependencies, "auth:account-delete:ip", dependencies.clientIp, 5, ACTION_WINDOW_MS))) {
+        return;
+      }
+
+      const session = await dependencies.authService.resolveSession(token);
+
+      if (!session) {
+        throw new AuthError("INVALID_CREDENTIALS", "Authentication required", 401);
+      }
+
+      if (!(await allowRateLimitedRequest(response, dependencies, "auth:account-delete:user", session.user.id, 3, ACTION_WINDOW_MS))) {
+        return;
+      }
+
+      const body = await readJsonBody(request, dependencies.maxBodyBytes);
+      await dependencies.authService.deleteAccount(token, requiredString(body, "password"));
+      response.setHeader("Set-Cookie", clearAuthSessionCookie(dependencies.isProduction));
+      sendJson(response, 200, { accountDeleted: true });
       return;
     }
 

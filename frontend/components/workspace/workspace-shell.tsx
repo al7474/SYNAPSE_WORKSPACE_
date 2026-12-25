@@ -10,11 +10,13 @@ import { ToastViewport } from "@/components/workspace/toast-viewport";
 import { WorkspaceContent } from "@/components/workspace/workspace-content";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
+import { ProfileSettingsDialog } from "@/components/workspace/profile-settings-dialog";
 import { MIN_AGENT_QUESTION_LENGTH } from "@/hooks/use-workspace-agent";
 
 type WorkspaceShellProps = {
   emailVerification?: ComponentProps<typeof EmailVerificationBanner>;
   header: ComponentProps<typeof WorkspaceHeader>;
+  profileSettings?: ComponentProps<typeof ProfileSettingsDialog>;
   sidebar: ComponentProps<typeof WorkspaceSidebar>;
   content: ComponentProps<typeof WorkspaceContent>;
   askBar: {
@@ -27,7 +29,7 @@ type WorkspaceShellProps = {
   toasts: ComponentProps<typeof ToastViewport>["toasts"];
 };
 
-export function WorkspaceShell({ emailVerification, header, sidebar, content, askBar, deleteDialog, toasts }: WorkspaceShellProps) {
+export function WorkspaceShell({ emailVerification, header, profileSettings, sidebar, content, askBar, deleteDialog, toasts }: WorkspaceShellProps) {
   const canAsk = askBar.question.trim().length >= MIN_AGENT_QUESTION_LENGTH && !askBar.isAsking;
 
   const handleAskSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -69,6 +71,7 @@ export function WorkspaceShell({ emailVerification, header, sidebar, content, as
       </div>
 
       <DeleteNoteDialog {...deleteDialog} />
+      {profileSettings?.open && <ProfileSettingsDialog {...profileSettings} />}
       <ToastViewport toasts={toasts} />
     </main>
   );

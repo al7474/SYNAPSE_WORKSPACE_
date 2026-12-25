@@ -7,6 +7,7 @@ import { WorkspaceShell } from "@/components/workspace/workspace-shell";
 import { useBoards } from "@/hooks/use-boards";
 import { useNotes } from "@/hooks/use-notes";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
+import { changePassword, deleteAccount as deleteUserAccount } from "@/lib/session";
 import type { useAuthSession } from "@/hooks/use-auth-session";
 import type { useToasts } from "@/hooks/use-toasts";
 import type { NoteImportSource } from "@/lib/notes-api";
@@ -29,6 +30,7 @@ export default function WorkspaceEntry({
   onStatusChange,
 }: WorkspaceEntryProps) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isProfileSettingsOpen, setIsProfileSettingsOpen] = useState(false);
   const [isNoteEditorOpen, setIsNoteEditorOpen] = useState(false);
   const [isDeletingDemoWorkspace, setIsDeletingDemoWorkspace] = useState(false);
   const [isDemoDeleteDialogOpen, setIsDemoDeleteDialogOpen] = useState(false);
@@ -37,7 +39,7 @@ export default function WorkspaceEntry({
   const [pendingSearchNote, setPendingSearchNote] = useState<Pick<Note, "id" | "boardId"> | null>(null);
   const [isAgentPanelOpen, setIsAgentPanelOpen] = useState(false);
   const isDeletingDemoWorkspaceRef = useRef(false);
-  const canManageSharing = auth.sessionMode !== "user" || auth.emailVerified;
+  const canManageSharing = true;
 
   const boards = useBoards({
     sessionId: auth.sessionId,
@@ -77,6 +79,7 @@ export default function WorkspaceEntry({
   }, [notes.isLoading, notes.loadedBoardId, notes.notes, notes.setSelectedId, pendingSearchNote, pushToast]);
 
   const handleLogout = () => {
+    setIsProfileSettingsOpen(false);
     setIsSidebarOpen(false);
     setIsNoteEditorOpen(false);
     setAccessBoardId(null);
@@ -85,6 +88,20 @@ export default function WorkspaceEntry({
     agent.resetConversation();
     setIsAgentPanelOpen(false);
     void auth.clearSession();
+  };
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    await changePassword(currentPassword, newPassword);
+    setIsProfileSettingsOpen(false);
+    await auth.clearSession();
+    onStatusChange("Password changed. Please sign in again.");
+  };
+
+  const handleDeleteAccount = async (password: string) => {
+    await deleteUserAccount(password);
+    setIsProfileSettingsOpen(false);
+    await auth.clearSession();
+    onStatusChange("Account deleted");
   };
 
   const handleOpenDeleteDemoWorkspace = () => {
@@ -231,22 +248,25 @@ export default function WorkspaceEntry({
   return (
     <>
     <WorkspaceShell
-      emailVerification={
-        auth.sessionMode === "user" && !auth.emailVerified
+      header={{
+        isSidebarOpen,
+        canManageProfile: auth.sessionMode === "user",
+        onToggleSidebar: () => setIsSidebarOpen((isOpen) => !isOpen),
+        onOpenProfileSettings: () => setIsProfileSettingsOpen(true),
+        onLogout: handleLogout,
+      }}
+      profileSettings={
+        auth.sessionMode === "user"
           ? {
-              email: auth.currentUserEmail,
-              error: auth.authError,
-              isSubmitting: auth.isSigningIn,
-              onResend: auth.handleRequestEmailVerification,
-              onCheck: auth.checkEmailVerification,
+              open: isProfileSettingsOpen,
+              email: auth.currentUserEmail ?? "",
+              emailVerified: auth.emailVerified,
+              onClose: () => setIsProfileSettingsOpen(false),
+              onChangePassword: handleChangePassword,
+              onDeleteAccount: handleDeleteAccount,
             }
           : undefined
       }
-      header={{
-        isSidebarOpen,
-        onToggleSidebar: () => setIsSidebarOpen((isOpen) => !isOpen),
-        onLogout: handleLogout,
-      }}
       askBar={{
         question: agent.question,
         isAsking: agent.isAsking,
@@ -314,6 +334,7 @@ export default function WorkspaceEntry({
             }
           : null,
         isDeleting: notes.isDeleting,
+        onRequestDeleteNote: notes.requestDeleteNote,
         onRefreshBoards: boards.loadBoards,
         onCloseBoardAccess: () => setAccessBoardId(null),
         onUpdateCollaboratorPermission: boards.handleUpdateCollaboratorPermission,
@@ -325,7 +346,7 @@ export default function WorkspaceEntry({
         onCloseNote: () => setIsNoteEditorOpen(false),
         onDraftTitleChange: notes.setDraftTitle,
         onDraftContentChange: notes.setDraftContent,
-        onRequestDelete: () => notes.setShowDeleteConfirm(true),
+        onRequestDelete: () => notes.requestDeleteNote(notes.selectedId),
         onRetrySave: notes.retrySave,
         onKeepLocalVersion: notes.keepLocalVersion,
         onUseLatestVersion: notes.useLatestVersionAfterConflict,
@@ -333,8 +354,9 @@ export default function WorkspaceEntry({
       deleteDialog={{
         open: notes.showDeleteConfirm,
         isDeleting: notes.isDeleting,
-        onCancel: () => notes.setShowDeleteConfirm(false),
-        onConfirm: notes.handleDeleteSelected,
+        noteTitle: notes.pendingDeleteNote?.title ?? null,
+        onCancel: notes.cancelDeleteNote,
+        onConfirm: notes.handleConfirmDeleteNote,
       }}
       toasts={toasts}
     />
